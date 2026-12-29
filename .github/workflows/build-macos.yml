@@ -11,6 +11,16 @@ on:
       - ".github/workflows/build-macos.yml"
   workflow_dispatch:
     inputs:
+      runner:
+        description: "GitHub macOS runner label"
+        required: false
+        default: "macos-15"
+        type: choice
+        options:
+          - macos-15
+          - macos-14
+          - macos-15-intel
+          - macos-latest
       attach_release_tag:
         description: "Optional GitHub Release tag to attach macOS DMG/ZIP (e.g. v1.0.0)"
         required: false
@@ -21,7 +31,7 @@ permissions:
 
 jobs:
   build-macos:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner || 'macos-14' }}
     timeout-minutes: 25
 
     steps:
@@ -79,7 +89,7 @@ jobs:
       - name: Upload macOS build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: OffWorkCat-macOS-arm64
+          name: OffWorkCat-macOS-${{ runner.arch }}
           path: |
             dist_mac/OffWorkCat-*.dmg
             dist_mac/OffWorkCat-*.zip
