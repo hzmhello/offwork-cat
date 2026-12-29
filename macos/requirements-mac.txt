@@ -1,0 +1,4 @@
+# Native macOS runtime dependencies (macOS 12+ recommended)
+Pillow>=9.0.0
+pyobjc-framework-Cocoa>=9.0
+pyobjc-framework-Quartz>=9.0

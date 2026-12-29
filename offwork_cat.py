@@ -31,7 +31,14 @@ import tempfile
 import time
 import traceback
 from typing import Any
-import winreg
+
+IS_WINDOWS = sys.platform == "win32"
+IS_MACOS = sys.platform == "darwin"
+
+if IS_WINDOWS:
+    import winreg
+else:
+    winreg = None  # type: ignore[assignment]
 
 import offwork_cat_custom as cat_custom
 import offwork_cat_life as cat_life
@@ -99,9 +106,14 @@ _RES = getattr(Image, "Resampling", Image)
 _TRANSPOSE = getattr(Image, "Transpose", Image)
 
 
-# Frozen PyInstaller builds keep config/records next to the exe; bundled assets live in _MEIPASS.
+# Frozen PyInstaller builds keep config/records next to the exe on Windows,
+# or inside Application Support on macOS (.app bundles may be read-only).
 if getattr(sys, "frozen", False):
-    BASE_DIR = Path(sys.executable).resolve().parent
+    if IS_MACOS:
+        BASE_DIR = Path.home() / "Library" / "Application Support" / "OffWorkCat"
+        BASE_DIR.mkdir(parents=True, exist_ok=True)
+    else:
+        BASE_DIR = Path(sys.executable).resolve().parent
     BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", BASE_DIR))
 else:
     BASE_DIR = Path(__file__).resolve().parent
@@ -111,6 +123,7 @@ RECORDS_PATH = BASE_DIR / "offwork_cat_records.json"
 ASSETS_DIR = BUNDLE_DIR / "assets"
 RUN_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_REG_NAME = "OffWorkCatPet"
+MAC_LAUNCH_AGENT_LABEL = "com.hzmhello.offworkcat"
 
 # Win32 constants
 WS_POPUP = 0x80000000
@@ -868,7 +881,41 @@ def get_affection_level_index(points: 'int') -> 'int':
     return idx
 
 
+def set_macos_autostart(enabled: 'bool') -> 'bool':
+    """Register or remove a LaunchAgent plist for login autostart on macOS."""
+    try:
+        plist_dir = Path.home() / "Library" / "LaunchAgents"
+        plist_path = plist_dir / f"{MAC_LAUNCH_AGENT_LABEL}.plist"
+        if not enabled:
+            if plist_path.exists():
+                plist_path.unlink()
+            return True
+        plist_dir.mkdir(parents=True, exist_ok=True)
+        if getattr(sys, "frozen", False):
+            args = [str(Path(sys.executable).resolve())]
+        else:
+            mac_entry = Path(__file__).resolve().with_name("offwork_cat_mac.py")
+            entry = mac_entry if mac_entry.exists() else Path(__file__).resolve()
+            args = [str(Path(sys.executable).resolve()), str(entry)]
+        import plistlib
+        payload = {
+            "Label": MAC_LAUNCH_AGENT_LABEL,
+            "ProgramArguments": args,
+            "RunAtLoad": True,
+            "KeepAlive": False,
+        }
+        with open(plist_path, "wb") as fh:
+            plistlib.dump(payload, fh)
+        return True
+    except OSError:
+        return False
+
+
 def set_windows_autostart(enabled: 'bool') -> 'bool':
+    if IS_MACOS:
+        return set_macos_autostart(enabled)
+    if not IS_WINDOWS or winreg is None:
+        return False
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_REG_PATH, 0, winreg.KEY_SET_VALUE) as key:
             if enabled:
@@ -1464,141 +1511,138 @@ class OffWorkRecordStore:
 # ---------------------------------------------------------------------------
 
 
-user32 = ctypes.windll.user32
-gdi32 = ctypes.windll.gdi32
-kernel32 = ctypes.windll.kernel32
-dwmapi = ctypes.windll.dwmapi
+if IS_WINDOWS:
+    user32 = ctypes.windll.user32
+    gdi32 = ctypes.windll.gdi32
+    kernel32 = ctypes.windll.kernel32
+    dwmapi = ctypes.windll.dwmapi
 
-try:
-    user32.SetProcessDpiAwarenessContext.argtypes = [ctypes.c_void_p]
-    user32.SetProcessDpiAwarenessContext.restype = wintypes.BOOL
-    user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
-except Exception:
     try:
-        user32.SetProcessDPIAware()
+        user32.SetProcessDpiAwarenessContext.argtypes = [ctypes.c_void_p]
+        user32.SetProcessDpiAwarenessContext.restype = wintypes.BOOL
+        user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
     except Exception:
-        pass
+        try:
+            user32.SetProcessDPIAware()
+        except Exception:
+            pass
 
+    class LASTINPUTINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]
 
-class LASTINPUTINFO(ctypes.Structure):
-    _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]
-
-
-def get_idle_seconds() -> 'float':
-    try:
-        info = LASTINPUTINFO()
-        info.cbSize = ctypes.sizeof(LASTINPUTINFO)
-        if not user32.GetLastInputInfo(ctypes.byref(info)):
+    def get_idle_seconds() -> 'float':
+        try:
+            info = LASTINPUTINFO()
+            info.cbSize = ctypes.sizeof(LASTINPUTINFO)
+            if not user32.GetLastInputInfo(ctypes.byref(info)):
+                return 0.0
+            if hasattr(kernel32, "GetTickCount64"):
+                kernel32.GetTickCount64.restype = ctypes.c_ulonglong
+                tick = int(kernel32.GetTickCount64())
+            else:
+                tick = int(user32.GetTickCount())
+            elapsed = (tick - int(info.dwTime)) & 0xFFFFFFFF
+            return max(0.0, elapsed / 1000.0)
+        except Exception:
             return 0.0
-        if hasattr(kernel32, "GetTickCount64"):
-            kernel32.GetTickCount64.restype = ctypes.c_ulonglong
-            tick = int(kernel32.GetTickCount64())
-        else:
-            tick = int(user32.GetTickCount())
-        elapsed = (tick - int(info.dwTime)) & 0xFFFFFFFF
-        return max(0.0, elapsed / 1000.0)
-    except Exception:
+
+    LRESULT = ctypes.c_ssize_t
+    WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+
+    class WNDCLASSEXW(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", wintypes.UINT), ("style", wintypes.UINT), ("lpfnWndProc", WNDPROC),
+            ("cbClsExtra", ctypes.c_int), ("cbWndExtra", ctypes.c_int), ("hInstance", wintypes.HINSTANCE),
+            ("hIcon", wintypes.HICON), ("hCursor", wintypes.HICON), ("hbrBackground", wintypes.HBRUSH),
+            ("lpszMenuName", wintypes.LPCWSTR), ("lpszClassName", wintypes.LPCWSTR), ("hIconSm", wintypes.HICON),
+        ]
+
+    class POINT(ctypes.Structure):
+        _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+    class SIZE(ctypes.Structure):
+        _fields_ = [("cx", ctypes.c_long), ("cy", ctypes.c_long)]
+
+    class BLENDFUNCTION(ctypes.Structure):
+        _fields_ = [
+            ("BlendOp", ctypes.c_byte), ("BlendFlags", ctypes.c_byte),
+            ("SourceConstantAlpha", ctypes.c_byte), ("AlphaFormat", ctypes.c_byte),
+        ]
+
+    class BITMAPINFOHEADER(ctypes.Structure):
+        _fields_ = [
+            ("biSize", wintypes.DWORD), ("biWidth", ctypes.c_long), ("biHeight", ctypes.c_long),
+            ("biPlanes", wintypes.WORD), ("biBitCount", wintypes.WORD), ("biCompression", wintypes.DWORD),
+            ("biSizeImage", wintypes.DWORD), ("biXPelsPerMeter", ctypes.c_long), ("biYPelsPerMeter", ctypes.c_long),
+            ("biClrUsed", wintypes.DWORD), ("biClrImportant", wintypes.DWORD),
+        ]
+
+    class BITMAPINFO(ctypes.Structure):
+        _fields_ = [("bmiHeader", BITMAPINFOHEADER), ("bmiColors", wintypes.DWORD * 3)]
+
+    class MONITORINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+
+    user32.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user32.DefWindowProcW.restype = LRESULT
+    user32.CreateWindowExW.argtypes = [
+        wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
+        ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+        wintypes.HWND, wintypes.HMENU, wintypes.HINSTANCE, wintypes.LPVOID,
+    ]
+    user32.CreateWindowExW.restype = wintypes.HWND
+    user32.UpdateLayeredWindow.argtypes = [
+        wintypes.HWND, wintypes.HDC, ctypes.POINTER(POINT), ctypes.POINTER(SIZE),
+        wintypes.HDC, ctypes.POINTER(POINT), wintypes.COLORREF, ctypes.POINTER(BLENDFUNCTION), wintypes.DWORD,
+    ]
+    user32.UpdateLayeredWindow.restype = wintypes.BOOL
+    user32.GetDC.argtypes = [wintypes.HWND]
+    user32.GetDC.restype = wintypes.HDC
+    user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
+    user32.ReleaseDC.restype = ctypes.c_int
+    user32.LoadCursorW.argtypes = [wintypes.HINSTANCE, ctypes.c_void_p]
+    user32.LoadCursorW.restype = wintypes.HICON
+    user32.SetWindowPos.argtypes = [
+        wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT,
+    ]
+    user32.SetWindowPos.restype = wintypes.BOOL
+    gdi32.CreateCompatibleDC.argtypes = [wintypes.HDC]
+    gdi32.CreateCompatibleDC.restype = wintypes.HDC
+    gdi32.DeleteDC.argtypes = [wintypes.HDC]
+    gdi32.DeleteDC.restype = wintypes.BOOL
+    gdi32.CreateDIBSection.argtypes = [
+        wintypes.HDC, ctypes.POINTER(BITMAPINFO), wintypes.UINT,
+        ctypes.POINTER(ctypes.c_void_p), wintypes.HANDLE, wintypes.DWORD,
+    ]
+    gdi32.CreateDIBSection.restype = wintypes.HBITMAP
+    gdi32.SelectObject.argtypes = [wintypes.HDC, wintypes.HGDIOBJ]
+    gdi32.SelectObject.restype = wintypes.HGDIOBJ
+    gdi32.DeleteObject.argtypes = [wintypes.HGDIOBJ]
+    gdi32.DeleteObject.restype = wintypes.BOOL
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    user32.IsWindowVisible.restype = wintypes.BOOL
+    user32.IsIconic.argtypes = [wintypes.HWND]
+    user32.IsIconic.restype = wintypes.BOOL
+    user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    user32.GetWindowRect.restype = wintypes.BOOL
+    user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetClassNameW.restype = ctypes.c_int
+    dwmapi.DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+    dwmapi.DwmGetWindowAttribute.restype = ctypes.c_long
+    user32.IsWindow.argtypes = [wintypes.HWND]
+    user32.IsWindow.restype = wintypes.BOOL
+    user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+    user32.MonitorFromWindow.restype = wintypes.HMONITOR
+    user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(MONITORINFO)]
+    user32.GetMonitorInfoW.restype = wintypes.BOOL
+else:
+    user32 = gdi32 = kernel32 = dwmapi = None
+    LRESULT = ctypes.c_ssize_t
+    WNDPROC = None
+
+    def get_idle_seconds() -> 'float':
         return 0.0
-
-
-LRESULT = ctypes.c_ssize_t
-WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
-
-
-class WNDCLASSEXW(ctypes.Structure):
-    _fields_ = [
-        ("cbSize", wintypes.UINT), ("style", wintypes.UINT), ("lpfnWndProc", WNDPROC),
-        ("cbClsExtra", ctypes.c_int), ("cbWndExtra", ctypes.c_int), ("hInstance", wintypes.HINSTANCE),
-        ("hIcon", wintypes.HICON), ("hCursor", wintypes.HICON), ("hbrBackground", wintypes.HBRUSH),
-        ("lpszMenuName", wintypes.LPCWSTR), ("lpszClassName", wintypes.LPCWSTR), ("hIconSm", wintypes.HICON),
-    ]
-
-
-class POINT(ctypes.Structure):
-    _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
-
-
-class SIZE(ctypes.Structure):
-    _fields_ = [("cx", ctypes.c_long), ("cy", ctypes.c_long)]
-
-
-class BLENDFUNCTION(ctypes.Structure):
-    _fields_ = [
-        ("BlendOp", ctypes.c_byte), ("BlendFlags", ctypes.c_byte),
-        ("SourceConstantAlpha", ctypes.c_byte), ("AlphaFormat", ctypes.c_byte),
-    ]
-
-
-class BITMAPINFOHEADER(ctypes.Structure):
-    _fields_ = [
-        ("biSize", wintypes.DWORD), ("biWidth", ctypes.c_long), ("biHeight", ctypes.c_long),
-        ("biPlanes", wintypes.WORD), ("biBitCount", wintypes.WORD), ("biCompression", wintypes.DWORD),
-        ("biSizeImage", wintypes.DWORD), ("biXPelsPerMeter", ctypes.c_long), ("biYPelsPerMeter", ctypes.c_long),
-        ("biClrUsed", wintypes.DWORD), ("biClrImportant", wintypes.DWORD),
-    ]
-
-
-class BITMAPINFO(ctypes.Structure):
-    _fields_ = [("bmiHeader", BITMAPINFOHEADER), ("bmiColors", wintypes.DWORD * 3)]
-
-
-class MONITORINFO(ctypes.Structure):
-    _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
-
-
-user32.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
-user32.DefWindowProcW.restype = LRESULT
-user32.CreateWindowExW.argtypes = [
-    wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
-    ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
-    wintypes.HWND, wintypes.HMENU, wintypes.HINSTANCE, wintypes.LPVOID,
-]
-user32.CreateWindowExW.restype = wintypes.HWND
-user32.UpdateLayeredWindow.argtypes = [
-    wintypes.HWND, wintypes.HDC, ctypes.POINTER(POINT), ctypes.POINTER(SIZE),
-    wintypes.HDC, ctypes.POINTER(POINT), wintypes.COLORREF, ctypes.POINTER(BLENDFUNCTION), wintypes.DWORD,
-]
-user32.UpdateLayeredWindow.restype = wintypes.BOOL
-user32.GetDC.argtypes = [wintypes.HWND]
-user32.GetDC.restype = wintypes.HDC
-user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
-user32.ReleaseDC.restype = ctypes.c_int
-user32.LoadCursorW.argtypes = [wintypes.HINSTANCE, ctypes.c_void_p]
-user32.LoadCursorW.restype = wintypes.HICON
-user32.SetWindowPos.argtypes = [
-    wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT,
-]
-user32.SetWindowPos.restype = wintypes.BOOL
-gdi32.CreateCompatibleDC.argtypes = [wintypes.HDC]
-gdi32.CreateCompatibleDC.restype = wintypes.HDC
-gdi32.DeleteDC.argtypes = [wintypes.HDC]
-gdi32.DeleteDC.restype = wintypes.BOOL
-gdi32.CreateDIBSection.argtypes = [
-    wintypes.HDC, ctypes.POINTER(BITMAPINFO), wintypes.UINT,
-    ctypes.POINTER(ctypes.c_void_p), wintypes.HANDLE, wintypes.DWORD,
-]
-gdi32.CreateDIBSection.restype = wintypes.HBITMAP
-gdi32.SelectObject.argtypes = [wintypes.HDC, wintypes.HGDIOBJ]
-gdi32.SelectObject.restype = wintypes.HGDIOBJ
-gdi32.DeleteObject.argtypes = [wintypes.HGDIOBJ]
-gdi32.DeleteObject.restype = wintypes.BOOL
-user32.GetForegroundWindow.restype = wintypes.HWND
-user32.IsWindowVisible.argtypes = [wintypes.HWND]
-user32.IsWindowVisible.restype = wintypes.BOOL
-user32.IsIconic.argtypes = [wintypes.HWND]
-user32.IsIconic.restype = wintypes.BOOL
-user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
-user32.GetWindowRect.restype = wintypes.BOOL
-user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
-user32.GetClassNameW.restype = ctypes.c_int
-dwmapi.DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
-dwmapi.DwmGetWindowAttribute.restype = ctypes.c_long
-user32.IsWindow.argtypes = [wintypes.HWND]
-user32.IsWindow.restype = wintypes.BOOL
-user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
-user32.MonitorFromWindow.restype = wintypes.HMONITOR
-user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(MONITORINFO)]
-user32.GetMonitorInfoW.restype = wintypes.BOOL
 
 
 # ---------------------------------------------------------------------------
@@ -1626,6 +1670,8 @@ class TargetWindowInfo:
 class WindowTracker:
     @staticmethod
     def get_work_area() -> 'tuple[int, int, int, int]':
+        if not IS_WINDOWS or user32 is None:
+            return 0, 0, 1440, 900
         rect = wintypes.RECT()
         if user32.SystemParametersInfoW(SPI_GETWORKAREA, 0, ctypes.byref(rect), 0):
             return rect.left, rect.top, rect.right, rect.bottom
@@ -1633,6 +1679,9 @@ class WindowTracker:
 
     @staticmethod
     def get_monitor_areas(hwnd: 'int') -> 'tuple[tuple[int, int, int, int], tuple[int, int, int, int]]':
+        if not IS_WINDOWS or user32 is None:
+            wa = WindowTracker.get_work_area()
+            return wa, wa
         hmon = user32.MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
         if hmon:
             mi = MONITORINFO()
@@ -1646,6 +1695,8 @@ class WindowTracker:
 
     @staticmethod
     def get_window_info(hwnd: 'int', own_hwnd: 'int') -> 'TargetWindowInfo | None':
+        if not IS_WINDOWS or user32 is None or dwmapi is None:
+            return None
         if not hwnd or hwnd == own_hwnd:
             return None
         if not user32.IsWindow(hwnd) or not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
@@ -1669,6 +1720,8 @@ class WindowTracker:
 
     @staticmethod
     def get_foreground_info(own_hwnd: 'int') -> 'TargetWindowInfo | None':
+        if not IS_WINDOWS or user32 is None:
+            return None
         return WindowTracker.get_window_info(user32.GetForegroundWindow(), own_hwnd)
 
 
@@ -2381,6 +2434,40 @@ class PetActor:
         return str(cfg.get("idle") or ""), float(cfg.get("rate", 0.0) or 0.0)
 
 
+def _platform_font_candidates(kind: 'str') -> 'list[str]':
+    if IS_MACOS:
+        cjk_regular = [
+            "/System/Library/Fonts/PingFang.ttc",
+            "/System/Library/Fonts/Hiragino Sans GB.ttc",
+            "/System/Library/Fonts/STHeiti Light.ttc",
+            "/System/Library/Fonts/STHeiti Medium.ttc",
+        ]
+        cjk_bold = [
+            "/System/Library/Fonts/PingFang.ttc",
+            "/System/Library/Fonts/STHeiti Medium.ttc",
+            "/System/Library/Fonts/Hiragino Sans GB.ttc",
+        ]
+        num_bold = [
+            "/System/Library/Fonts/SFNS.ttf",
+            "/System/Library/Fonts/HelveticaNeue.ttc",
+            "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+        ]
+        if kind == "time":
+            return num_bold + cjk_bold
+        if kind in ("pct", "btn", "hud"):
+            return cjk_bold + num_bold
+        return cjk_regular + num_bold
+    if kind == "time":
+        return [r"C:\Windows\Fonts\bahnschrift.ttf", r"C:\Windows\Fonts\segoeuib.ttf"]
+    if kind == "pct":
+        return [r"C:\Windows\Fonts\msyhbd.ttc", r"C:\Windows\Fonts\msyh.ttc", r"C:\Windows\Fonts\seguisb.ttf"]
+    if kind in ("btn", "hud"):
+        return [r"C:\Windows\Fonts\msyhbd.ttc", r"C:\Windows\Fonts\msyh.ttc", r"C:\Windows\Fonts\simhei.ttf"]
+    if kind == "small":
+        return [r"C:\Windows\Fonts\msyh.ttc", r"C:\Windows\Fonts\simhei.ttf", r"C:\Windows\Fonts\segoeui.ttf"]
+    return [r"C:\Windows\Fonts\msyh.ttc", r"C:\Windows\Fonts\simhei.ttf"]
+
+
 def load_font(path_candidates: 'list[str]', size: 'int') -> 'ImageFont.FreeTypeFont | ImageFont.ImageFont':
     for p in path_candidates:
         if Path(p).exists():
@@ -2561,23 +2648,23 @@ class OffWorkCatLayeredApp:
         self.reminder_tracker = OffWorkReminderTracker()
         self.temp_card_timer = 0.0
 
-        self._wndproc_ref = WNDPROC(self._wnd_proc)
+        self._wndproc_ref = WNDPROC(self._wnd_proc) if (IS_WINDOWS and WNDPROC is not None) else None
         self._sync_partner_positions()
         self._create_window()
         self._show_startup_notices()
 
     def _init_fonts(self) -> 'None':
         """Load production fonts with CJK-first fallbacks to prevent tofu glyphs."""
-        self.font_time_2x = load_font([r"C:\Windows\Fonts\bahnschrift.ttf", r"C:\Windows\Fonts\segoeuib.ttf"], 36)
-        self.font_mini_time_2x = load_font([r"C:\Windows\Fonts\bahnschrift.ttf", r"C:\Windows\Fonts\segoeuib.ttf"], 28)
-        self.font_pct_2x = load_font([r"C:\Windows\Fonts\msyhbd.ttc", r"C:\Windows\Fonts\msyh.ttc", r"C:\Windows\Fonts\seguisb.ttf"], 18)
-        self.font_meta_2x = load_font([r"C:\Windows\Fonts\msyh.ttc", r"C:\Windows\Fonts\simhei.ttf"], 18)
-        self.font_prompt_2x = load_font([r"C:\Windows\Fonts\msyh.ttc", r"C:\Windows\Fonts\simhei.ttf"], 20)
-        self.font_btn_2x = load_font([r"C:\Windows\Fonts\msyhbd.ttc", r"C:\Windows\Fonts\msyh.ttc", r"C:\Windows\Fonts\simhei.ttf"], 18)
-        self.font_bubble_2x = load_font([r"C:\Windows\Fonts\msyh.ttc", r"C:\Windows\Fonts\simhei.ttf"], 24)
-        self.font_small = load_font([r"C:\Windows\Fonts\msyh.ttc", r"C:\Windows\Fonts\simhei.ttf", r"C:\Windows\Fonts\segoeui.ttf"], 14)
-        self.font_hud = load_font([r"C:\Windows\Fonts\msyhbd.ttc", r"C:\Windows\Fonts\msyh.ttc", r"C:\Windows\Fonts\simhei.ttf"], 13)
-        self.font_tip = load_font([r"C:\Windows\Fonts\msyh.ttc", r"C:\Windows\Fonts\simhei.ttf"], 11)
+        self.font_time_2x = load_font(_platform_font_candidates("time"), 36)
+        self.font_mini_time_2x = load_font(_platform_font_candidates("time"), 28)
+        self.font_pct_2x = load_font(_platform_font_candidates("pct"), 18)
+        self.font_meta_2x = load_font(_platform_font_candidates("meta"), 18)
+        self.font_prompt_2x = load_font(_platform_font_candidates("prompt"), 20)
+        self.font_btn_2x = load_font(_platform_font_candidates("btn"), 18)
+        self.font_bubble_2x = load_font(_platform_font_candidates("bubble"), 24)
+        self.font_small = load_font(_platform_font_candidates("small"), 14)
+        self.font_hud = load_font(_platform_font_candidates("hud"), 13)
+        self.font_tip = load_font(_platform_font_candidates("tip"), 11)
 
     def _get_tk_root(self):
         import tkinter as tk
@@ -3129,7 +3216,8 @@ class OffWorkCatLayeredApp:
             target_ms = max(30, int(1000 / max(1, target_fps)))
         if target_ms != self._current_timer_ms:
             self._current_timer_ms = target_ms
-            user32.SetTimer(self.hwnd, 1, target_ms, None)
+            if IS_WINDOWS and user32 is not None and self.hwnd:
+                user32.SetTimer(self.hwnd, 1, target_ms, None)
 
     def _push_rgba_to_window(self, rgba_img: 'Image.Image') -> 'None':
         w, h = rgba_img.size
@@ -3335,9 +3423,29 @@ class OffWorkCatLayeredApp:
         self._spawn_binding_particles(binding, actors)
         self._show_bubble(msg, 8.0, force=True, priority=80)
 
+    def _get_cursor_screen_pos(self) -> 'tuple[int, int] | None':
+        if not IS_WINDOWS or user32 is None:
+            return None
+        cur_pt = POINT()
+        if user32.GetCursorPos(ctypes.byref(cur_pt)):
+            return int(cur_pt.x), int(cur_pt.y)
+        return None
+
+    def _set_window_topmost(self, pinned: 'bool') -> 'None':
+        if IS_WINDOWS and user32 is not None and self.hwnd:
+            user32.SetWindowPos(self.hwnd, HWND_TOPMOST if pinned else HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+
+    def _set_window_visible(self, visible: 'bool') -> 'None':
+        if IS_WINDOWS and user32 is not None and self.hwnd:
+            user32.ShowWindow(self.hwnd, SW_SHOWNOACTIVATE if visible else SW_HIDE)
+
+    def _request_close_window(self) -> 'None':
+        if IS_WINDOWS and user32 is not None and self.hwnd:
+            user32.DestroyWindow(self.hwnd)
+
     def _ensure_topmost(self) -> 'None':
         if self.hwnd and not self.hidden_for_fullscreen and bool(self.cfg.data.get("always_on_top", True)):
-            user32.SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+            self._set_window_topmost(True)
 
     def _update_window_docking(self, dt: 'float') -> 'None':
         if self._dragging:
@@ -3358,11 +3466,11 @@ class OffWorkCatLayeredApp:
         if self.cfg.data.get("hide_in_fullscreen", True):
             should_hide = bool(fg and fg.is_fullscreen)
             if should_hide and not self.hidden_for_fullscreen:
-                user32.ShowWindow(self.hwnd, SW_HIDE)
+                self._set_window_visible(False)
                 self.hidden_for_fullscreen = True
                 return
             if not should_hide and self.hidden_for_fullscreen:
-                user32.ShowWindow(self.hwnd, SW_SHOWNOACTIVATE)
+                self._set_window_visible(True)
                 self.hidden_for_fullscreen = False
                 self._ensure_topmost()
 
@@ -3571,7 +3679,7 @@ class OffWorkCatLayeredApp:
         cached = self._font_cache.get(key)
         if cached is not None:
             return cached
-        paths = [r"C:\Windows\Fonts\msyh.ttc", r"C:\Windows\Fonts\simhei.ttf"] if kind == "bubble" else [r"C:\Windows\Fonts\msyhbd.ttc", r"C:\Windows\Fonts\msyh.ttc", r"C:\Windows\Fonts\simhei.ttf"]
+        paths = _platform_font_candidates("bubble" if kind == "bubble" else "btn")
         font = load_font(paths, size)
         self._font_cache[key] = font
         return font
@@ -4400,10 +4508,11 @@ class OffWorkCatLayeredApp:
         # Live cursor awareness (subtle gaze/lean, purr-charge burst, hover micro-bar & toys)
         if not self._dragging:
             try:
-                cur_pt = POINT()
-                if user32.GetCursorPos(ctypes.byref(cur_pt)):
-                    lx = cur_pt.x - int(self.win_x)
-                    ly = cur_pt.y - int(self.win_y)
+                cur_pos = self._get_cursor_screen_pos()
+                if cur_pos is not None:
+                    cur_x, cur_y = cur_pos
+                    lx = cur_x - int(self.win_x)
+                    ly = cur_y - int(self.win_y)
                     self._cursor_local_pt = (float(lx), float(ly))
                     self.cat1.set_cursor_local(lx, ly, active=not self._user_away)
                     if self.partner_enabled:
@@ -4436,7 +4545,7 @@ class OffWorkCatLayeredApp:
                         and target_cat.pose != "sleep"
                     )
                     if can_rub:
-                        step_d = math.hypot(cur_pt.x - self._hover_prev_pt[0], cur_pt.y - self._hover_prev_pt[1])
+                        step_d = math.hypot(cur_x - self._hover_prev_pt[0], cur_y - self._hover_prev_pt[1])
                         if 2.0 <= step_d <= 65.0:
                             self._purr_target = "cat1" if over_cat1 else "cat2"
                             rub_zone = target_cat.hit_zone(lx, ly)
@@ -4464,7 +4573,7 @@ class OffWorkCatLayeredApp:
                     else:
                         self._hover_rub_dist = max(0.0, self._hover_rub_dist - dt * 95.0)
                         self._purr_charge = max(0.0, self._hover_rub_dist / 190.0)
-                    self._hover_prev_pt = (cur_pt.x, cur_pt.y)
+                    self._hover_prev_pt = (cur_x, cur_y)
             except Exception:
                 pass
 
@@ -5182,7 +5291,7 @@ class OffWorkCatLayeredApp:
         elif cmd == CMD_TOGGLE_PIN:
             pinned = not bool(self.cfg.data.get("always_on_top", True))
             self.cfg.data["always_on_top"] = pinned
-            user32.SetWindowPos(self.hwnd, HWND_TOPMOST if pinned else HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+            self._set_window_topmost(pinned)
             self.cfg.save()
         elif cmd == CMD_TOGGLE_AUTOSTART:
             new_state = not bool(self.cfg.data.get("autostart", False))
@@ -5208,7 +5317,7 @@ class OffWorkCatLayeredApp:
             self.cfg.data["pet_state"] = self.pet_state.to_dict()
             self.cfg.save()
             self.life.save()
-            user32.DestroyWindow(self.hwnd)
+            self._request_close_window()
         elif CMD_MOOD_BASE <= cmd < CMD_MOOD_BASE + len(MOOD_KEYS):
             self.cfg.data["mood_mode"] = MOOD_KEYS[cmd - CMD_MOOD_BASE]
             self.cfg.save()
@@ -6052,7 +6161,7 @@ class OffWorkCatLayeredApp:
                     self.cfg.data["autostart"] = new_auto
                 else:
                     messagebox.showwarning("提示", "开机自启动设置失败，请检查系统权限。", parent=root)
-            user32.SetWindowPos(self.hwnd, HWND_TOPMOST if self.cfg.data["always_on_top"] else HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+            self._set_window_topmost(bool(self.cfg.data["always_on_top"]))
             self._pill_cache_key = None
             self.cfg.save()
             self._update_countdown()

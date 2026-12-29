@@ -8,7 +8,7 @@
 
 零彩边分层透明 · 不抢键盘焦点 · 活动窗口顶部停靠 · 轻游戏化治愈陪伴
 
-![Platform](https://img.shields.io/badge/Platform-Windows-0078D6?style=flat-square&logo=windows&logoColor=white)
+![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS-0078D6?style=flat-square)
 ![Python](https://img.shields.io/badge/Python-3.6.5%2B-3776AB?style=flat-square&logo=python&logoColor=white)
 ![Release](https://img.shields.io/badge/Release-v1.0.0-orange?style=flat-square)
 ![Dependency](https://img.shields.io/badge/Pillow-%3E%3D8.2.0-8CA1AF?style=flat-square)
@@ -105,15 +105,36 @@
 
 ---
 
+## 平台兼容性说明
+
+| 平台 | 支持状态 | 说明 |
+| :--- | :---: | :--- |
+| **Windows 10 / 11（64 位）** | ✅ 已实测 | 下载 `OffWorkCat-v1.0.0-win-x64.exe` 即开即用（实测于 Win11 24H2 x64） |
+| **Windows 7** | ❌ 不支持（EXE） | `v1.0.0` EXE 由 Python 3.10 + PyInstaller 5.13 打包，Python 3.9+ 已停止支持 Win7；源码保留 Python 3.6.5+ 兼容，如需 Win7 请使用 Python 3.8 自行打包 |
+| **32 位 Windows** | ❌ 不支持（EXE） | 预编译包为 `x64` 架构，32 位系统无法启动 |
+| **Windows 8 / 8.1 / ARM64** | ⚠️ 待实测 | 理论兼容（ARM64 支持 x64 模拟；DPI API 已有旧版回退），未经实机验证 |
+| **macOS 12+（Apple Silicon）** | 🚧 原生包见 [`macos/`](macos/README.md) | 独立 `PyObjC + AppKit` 实现，由 GitHub Actions `macos-latest` 自动构建与测试 |
+
+### Windows 部署注意事项
+- **存放路径**：请放在有写权限的目录（如桌面或个人文件夹），**不要放在 `C:\Program Files\` 等只读目录**，否则无法保存 JSON 存档。
+- **中文字体**：主程序默认加载微软雅黑（`msyh.ttc` / `msyhbd.ttc`）或黑体（`simhei.ttf`）；英文/精简版 Windows 若缺中文字体，需安装中文语言包。
+- **未签名提示**：EXE 未做商业代码签名，若触发 Windows SmartScreen，点击「更多信息 → 仍要运行」即可。
+
+---
+
 ## 快速开始
 
-### 方式一：直接下载 EXE（免安装 Python，推荐）
+### Windows：直接下载 EXE（免安装 Python，推荐）
 
 前往 [Releases v1.0.0](https://github.com/hzmhello/offwork-cat/releases/tag/v1.0.0) 下载 `OffWorkCat-v1.0.0-win-x64.exe`（Windows 64 位），放到任意可写文件夹后双击即可运行。
 
-> 首次运行会在 exe 同目录自动生成 `offwork_cat_config.json`、`offwork_cat_life.json`、`offwork_cat_records.json` 保存你的设置与存档。如 Windows SmartScreen 弹出提示，点击「更多信息 → 仍要运行」即可。
+> 首次运行会在 exe 同目录自动生成 `offwork_cat_config.json`、`offwork_cat_life.json`、`offwork_cat_records.json` 保存你的设置与存档。
 
-### 方式二：从源码运行
+### macOS：原生桌面包（独立 `macos/` 目录）
+
+完整使用与部署说明见 [macos/README.md](macos/README.md)（包含 `.dmg`/`.zip` 安装、Gatekeeper `xattr -cr` 首次放行说明、菜单栏图标与权限说明）。
+
+### 从源码运行（Windows）
 
 #### 环境要求
 - **操作系统**：Windows（依赖 Win32 API、`ctypes`、`winreg` 与 `tkinter` 对话框）
@@ -192,6 +213,14 @@ offwork-cat/
 │       └── my-cat/             # 自定义人格与台词示例
 ├── docs/
 │   └── screenshot.png          # README 桌面运行截图
+├── macos/
+│   ├── offwork_cat_mac.py      # macOS 原生 AppKit/Quartz 入口（复用核心引擎）
+│   ├── build_mac_app.py        # macOS .app / .dmg / .zip 自动打包脚本
+│   ├── requirements-mac.txt    # macOS 专属依赖（PyObjC）
+│   ├── run_mac.sh              # macOS 启动脚本
+│   └── README.md               # macOS 下载、部署与权限说明
+├── .github/workflows/
+│   └── build-macos.yml         # macOS 云端自动测试、打包与 Release 上传工作流
 └── tools/
     └── process_cat_assets.py   # 可选素材批处理管线（去白边、绿幕抠图、4 帧切分、归一化）
 ```
