@@ -10,13 +10,13 @@
 
 ![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS-0078D6?style=flat-square)
 ![Python](https://img.shields.io/badge/Python-3.6.5%2B-3776AB?style=flat-square&logo=python&logoColor=white)
-![Release](https://img.shields.io/badge/Release-v1.0.1-orange?style=flat-square)
+![Release](https://img.shields.io/badge/Release-v1.0.2-orange?style=flat-square)
 ![Dependency](https://img.shields.io/badge/Pillow-%3E%3D8.2.0-8CA1AF?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)
 
 <br />
 
-[下载 Windows 免安装版](https://github.com/hzmhello/offwork-cat/releases/download/v1.0.1/OffWorkCat-v1.0.1-win-x64.exe) · [下载 macOS 安装包](https://github.com/hzmhello/offwork-cat/releases/download/v1.0.1/OffWorkCat-v1.0.1-macOS-x86_64.dmg) · [小白使用说明书](docs/USER_GUIDE.md) · [功能亮点](#核心功能亮点)
+[下载 Windows 免安装版](https://github.com/hzmhello/offwork-cat/releases/download/v1.0.2/OffWorkCat-v1.0.2-win-x64.exe) · [下载 macOS 安装包](https://github.com/hzmhello/offwork-cat/releases/download/v1.0.2/OffWorkCat-v1.0.2-macOS-x86_64.dmg) · [小白使用说明书](docs/USER_GUIDE.md) · [功能亮点](#核心功能亮点)
 
 </div>
 
@@ -111,9 +111,9 @@
 
 | 你的电脑 | 点这里下载 | 怎么打开 |
 | :--- | :--- | :--- |
-| **Windows 10 / 11（64 位）** | [OffWorkCat-v1.0.1-win-x64.exe](https://github.com/hzmhello/offwork-cat/releases/download/v1.0.1/OffWorkCat-v1.0.1-win-x64.exe)（32.9 MB） | 放到桌面或普通文件夹（**别放 `C:\Program Files\`**），直接双击；如弹 SmartScreen 点「更多信息 → 仍要运行」 |
-| **苹果 Mac（Intel / M1–M4）** | [OffWorkCat-v1.0.1-macOS-x86_64.dmg](https://github.com/hzmhello/offwork-cat/releases/download/v1.0.1/OffWorkCat-v1.0.1-macOS-x86_64.dmg) | 拖进「应用程序」；首次如提示无法验证，终端执行 `xattr -cr /Applications/OffWorkCat.app` 后打开 |
-| Mac 备用压缩包 | [OffWorkCat-v1.0.1-macOS-x86_64.zip](https://github.com/hzmhello/offwork-cat/releases/download/v1.0.1/OffWorkCat-v1.0.1-macOS-x86_64.zip) | 解压得到 `OffWorkCat.app`（[SHA-256 校验](https://github.com/hzmhello/offwork-cat/releases/download/v1.0.1/SHA256SUMS-macOS.txt)） |
+| **Windows 10 / 11（64 位）** | [OffWorkCat-v1.0.2-win-x64.exe](https://github.com/hzmhello/offwork-cat/releases/download/v1.0.2/OffWorkCat-v1.0.2-win-x64.exe)（32.9 MB） | 放到桌面或普通文件夹（**别放 `C:\Program Files\`**），直接双击；如弹 SmartScreen 点「更多信息 → 仍要运行」 |
+| **苹果 Mac（Intel / M1–M4）** | [OffWorkCat-v1.0.2-macOS-x86_64.dmg](https://github.com/hzmhello/offwork-cat/releases/download/v1.0.2/OffWorkCat-v1.0.2-macOS-x86_64.dmg) | 拖进「应用程序」；首次如提示无法验证，终端执行 `xattr -cr /Applications/OffWorkCat.app` 后打开 |
+| Mac 备用压缩包 | [OffWorkCat-v1.0.2-macOS-x86_64.zip](https://github.com/hzmhello/offwork-cat/releases/download/v1.0.2/OffWorkCat-v1.0.2-macOS-x86_64.zip) | 解压得到 `OffWorkCat.app`（[SHA-256 校验](https://github.com/hzmhello/offwork-cat/releases/download/v1.0.2/SHA256SUMS-macOS.txt)） |
 
 > **30 秒上手**：打开软件 → **右键小猫** → 「上下班与设置…」填好时间 → 按**鼠标中键（滚轮）**呼出倒计时卡片 → 点悬停的**小屋图标**领新手礼。  
 > **完整图文说明书**（手势、13 姿态图鉴、小游戏、喵星小屋、进阶配置与排错）：**[docs/USER_GUIDE.md](docs/USER_GUIDE.md)**
@@ -124,11 +124,11 @@
 
 | 平台 | 支持状态 | 说明 |
 | :--- | :---: | :--- |
-| **Windows 10 / 11（64 位）** | ✅ 已实测 | 下载 `OffWorkCat-v1.0.1-win-x64.exe` 即开即用（实测于 Win11 24H2 x64） |
+| **Windows 10 / 11（64 位）** | ✅ 已实测 | 下载 `OffWorkCat-v1.0.2-win-x64.exe` 即开即用（实测于 Win11 24H2 x64） |
 | **Windows 7** | ❌ 不支持（EXE） | 预编译 EXE 由 Python 3.10 + PyInstaller 5.13 打包，Python 3.9+ 已停止支持 Win7；源码保留 Python 3.6.5+ 兼容，如需 Win7 请使用 Python 3.8 自行打包 |
 | **32 位 Windows** | ❌ 不支持（EXE） | 预编译包为 `x64` 架构，32 位系统无法启动 |
 | **Windows 8 / 8.1 / ARM64** | ⚠️ 待实测 | 理论兼容（ARM64 支持 x64 模拟；DPI API 已有旧版回退），未经实机验证 |
-| **macOS 12+（Intel / Apple Silicon）** | ✅ 云端实测通过 | 提供 [`OffWorkCat-v1.0.1-macOS-x86_64.dmg`](https://github.com/hzmhello/offwork-cat/releases/download/v1.0.1/OffWorkCat-v1.0.1-macOS-x86_64.dmg)（Intel 原生；Apple Silicon 通过 Rosetta 2 运行，亦支持源码原生 `arm64` 运行）。已在 GitHub Actions `macOS 15.8.3` 通过全量自检、GUI 冒烟与签名校验，详见 [`macos/README.md`](macos/README.md) |
+| **macOS 12+（Intel / Apple Silicon）** | ✅ 云端实测通过 | 提供 [`OffWorkCat-v1.0.2-macOS-x86_64.dmg`](https://github.com/hzmhello/offwork-cat/releases/download/v1.0.2/OffWorkCat-v1.0.2-macOS-x86_64.dmg)（Intel 原生；Apple Silicon 通过 Rosetta 2 运行，亦支持源码原生 `arm64` 运行）。已在 GitHub Actions `macOS 15.8.3` 通过全量自检、GUI 冒烟与签名校验，详见 [`macos/README.md`](macos/README.md) |
 
 ### Windows 部署注意事项
 - **存放路径**：请放在有写权限的目录（如桌面或个人文件夹），**不要放在 `C:\Program Files\` 等只读目录**，否则无法保存 JSON 存档。
@@ -141,15 +141,15 @@
 
 ### Windows：直接下载 EXE（免安装 Python，推荐）
 
-前往 [Releases v1.0.1](https://github.com/hzmhello/offwork-cat/releases/tag/v1.0.1) 下载 `OffWorkCat-v1.0.1-win-x64.exe`（Windows 64 位），放到任意可写文件夹后双击即可运行。
+前往 [Releases v1.0.2](https://github.com/hzmhello/offwork-cat/releases/tag/v1.0.2) 下载 `OffWorkCat-v1.0.2-win-x64.exe`（Windows 64 位），放到任意可写文件夹后双击即可运行。
 
 > 首次运行会在 exe 同目录自动生成 `offwork_cat_config.json`、`offwork_cat_life.json`、`offwork_cat_records.json` 保存你的设置与存档。
 
 ### macOS：原生桌面包（独立 `macos/` 目录）
 
-- **DMG 安装包**（拖入 `Applications`）：[OffWorkCat-v1.0.1-macOS-x86_64.dmg](https://github.com/hzmhello/offwork-cat/releases/download/v1.0.1/OffWorkCat-v1.0.1-macOS-x86_64.dmg)
-- **ZIP 免安装压缩包**：[OffWorkCat-v1.0.1-macOS-x86_64.zip](https://github.com/hzmhello/offwork-cat/releases/download/v1.0.1/OffWorkCat-v1.0.1-macOS-x86_64.zip)
-- **SHA-256 校验文件**：[SHA256SUMS-macOS.txt](https://github.com/hzmhello/offwork-cat/releases/download/v1.0.1/SHA256SUMS-macOS.txt)
+- **DMG 安装包**（拖入 `Applications`）：[OffWorkCat-v1.0.2-macOS-x86_64.dmg](https://github.com/hzmhello/offwork-cat/releases/download/v1.0.2/OffWorkCat-v1.0.2-macOS-x86_64.dmg)
+- **ZIP 免安装压缩包**：[OffWorkCat-v1.0.2-macOS-x86_64.zip](https://github.com/hzmhello/offwork-cat/releases/download/v1.0.2/OffWorkCat-v1.0.2-macOS-x86_64.zip)
+- **SHA-256 校验文件**：[SHA256SUMS-macOS.txt](https://github.com/hzmhello/offwork-cat/releases/download/v1.0.2/SHA256SUMS-macOS.txt)
 
 完整安装、首次打开 Gatekeeper 放行（`xattr -cr /Applications/OffWorkCat.app`）、菜单栏图标与权限说明见 [macos/README.md](macos/README.md)。
 

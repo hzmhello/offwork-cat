@@ -561,7 +561,7 @@ class CatLifeStore:
         self.save()
         return True, spec
 
-    def buy_accessory(self, acc_id: 'str') -> 'tuple[bool, str]':
+    def buy_accessory(self, acc_id: 'str', target: 'str' = "cat1") -> 'tuple[bool, str]':
         spec = ACCESSORY_CATALOG.get(acc_id)
         if not spec:
             return False, "饰品不存在"
@@ -573,6 +573,12 @@ class CatLifeStore:
         self.add_coins(-cost)
         self.data["owned_accessories"].append(acc_id)
         slot = spec["slot"]
+        if target == "cat2":
+            peq = self.data.setdefault("partner_equipped", {"head": "", "neck": ""})
+            peq[slot] = acc_id
+            self.add_diary("解锁新饰品「%s」并为小伙伴戴上啦" % spec["name"])
+            self.save()
+            return True, "已兑换并给小伙伴穿戴「%s」" % spec["name"]
         self.data["equipped"][slot] = acc_id
         self.add_diary("解锁新饰品「%s」并戴上啦" % spec["name"])
         self.save()
@@ -974,7 +980,8 @@ class AccessoryRenderer:
             show_neck = show_neck if blend >= 0.5 else p_anc[5]
 
         # Match normalized 176x176 sprite coordinate origin anchored at (actor.x, actor.y)
-        flip = bool(actor.facing_flip and pose == "play")
+        pose_flip = bool(actor.poses.pose(pose).get("flip_x")) if hasattr(actor, "poses") else False
+        flip = pose_flip ^ bool(actor.facing_flip and pose == "play")
         if flip:
             hcx = 176.0 - hcx
         rel_x = (hcx - 88.0) * actor.base_scale
@@ -1145,7 +1152,8 @@ class AccessoryRenderer:
             hcx = p_chk[0] + (hcx - p_chk[0]) * blend
             cheek_y = p_chk[1] + (cheek_y - p_chk[1]) * blend
             half_dx = p_chk[2] + (half_dx - p_chk[2]) * blend
-        flip = bool(actor.facing_flip and actor.pose == "play")
+        pose_flip = bool(actor.poses.pose(actor.pose).get("flip_x")) if hasattr(actor, "poses") else False
+        flip = pose_flip ^ bool(actor.facing_flip and actor.pose == "play")
         if flip:
             hcx = 176.0 - hcx
         rel_x = (hcx - 88.0) * actor.base_scale

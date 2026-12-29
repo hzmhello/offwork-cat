@@ -1011,13 +1011,13 @@ class CountdownEngine:
     @staticmethod
     def compute(now: 'datetime', work_start: 'str', work_end: 'str',
                 schedule: 'dict[str, Any] | None' = None) -> 'CountdownState':
-        if schedule is not None and not is_workday(now, schedule):
+        shift_date, shift_start, shift_end, is_overtime = get_shift_window(now, work_start, work_end)
+        # Evaluate workday against shift_start so cross-midnight shifts respect the day they started
+        if schedule is not None and not is_workday(shift_start, schedule):
             return CountdownState(
                 "rest_day", "weekend_rest", 0, 0.0, "00:00:00",
                 overtime_seconds=0, shift_date=now.strftime("%Y-%m-%d"), is_workday=False,
             )
-
-        shift_date, shift_start, shift_end, is_overtime = get_shift_window(now, work_start, work_end)
 
         if is_overtime:
             overtime_sec = max(0, int((now - shift_end).total_seconds()))
@@ -1078,7 +1078,7 @@ class OffWorkReminderTracker:
             self._prev_rem = remaining_seconds
             return 0
 
-        if phase.startswith("working") and self._prev_rem is not None:
+        if self._prev_phase.startswith("working") and phase.startswith("working") and self._prev_rem is not None:
             for m in sorted(milestones_min):
                 if m > 0 and m not in self._fired and self._prev_rem > m * 60 >= remaining_seconds:
                     self._fired.add(m)
@@ -1499,11 +1499,16 @@ class OffWorkRecordStore:
     def list_records(self) -> 'list[dict[str, Any]]':
         return [dict(self.records[k]) for k in sorted(self.records.keys(), reverse=True)]
 
-    def summarize(self, ref_date: 'datetime | None' = None) -> 'dict[str, int]':
+    def summarize(self, ref_date: 'datetime | None' = None, schedule: 'dict[str, Any] | None' = None) -> 'dict[str, int]':
         ref = ref_date or datetime.now()
         month_prefix = ref.strftime("%Y-%m")
         month_late_days = month_overtime_min = month_on_time_days = month_early_days = total_late_days = total_overtime_min = 0
+        valid_dates: 'list[datetime]' = []
         for date_key, rec in self.records.items():
+            try:
+                valid_dates.append(datetime.strptime(date_key, "%Y-%m-%d"))
+            except ValueError:
+                pass
             status = str(rec.get("status", ""))
             ot = max(0, int(rec.get("overtime_min", 0)))
             if status in LATE_STATUSES:
@@ -1519,17 +1524,18 @@ class OffWorkRecordStore:
                     month_early_days += 1
 
         on_time_streak = 0
-        if self.records:
-            keys = sorted(self.records.keys())
-            try:
-                day = datetime.strptime(keys[-1], "%Y-%m-%d")
-                earliest = datetime.strptime(keys[0], "%Y-%m-%d")
-            except ValueError:
-                day = earliest = None
-            while day is not None and day >= earliest:
-                if day.weekday() < 5:
+        if valid_dates:
+            earliest = min(valid_dates)
+            day = ref.replace(hour=0, minute=0, second=0, microsecond=0)
+            today_key = day.strftime("%Y-%m-%d")
+            # Skip today if user has not clocked out yet (shift may still be in progress)
+            today_rec = self.records.get(today_key)
+            if today_rec is None or not today_rec.get("clock_out_time"):
+                day -= timedelta(days=1)
+            while day >= earliest:
+                if is_workday(day, schedule):
                     rec = self.records.get(day.strftime("%Y-%m-%d"))
-                    if rec is None or str(rec.get("status", "")) != "on_time":
+                    if rec is None or str(rec.get("status", "")) not in ON_TIME_STATUSES:
                         break
                     on_time_streak += 1
                 day -= timedelta(days=1)
@@ -2285,7 +2291,11 @@ class PetActor:
 
     def _load_image(self, pose_key: 'str') -> 'Image.Image':
         pose = self.poses.pose(pose_key)
-        seq_paths = self._discover_seq_frames(pose_key)
+        raw_sprite = str(pose.get("sprite") or "")
+        raw_frames = pose.get("frames") or []
+        has_custom_sprite = bool(raw_sprite and not raw_sprite.startswith("builtin:"))
+        has_custom_frames = any(isinstance(fr, str) and fr and not fr.startswith("builtin:") for fr in raw_frames)
+        seq_paths = [] if (has_custom_sprite or has_custom_frames) else self._discover_seq_frames(pose_key)
         path: 'Path | None' = None
         cache_key = ""
         if len(seq_paths) >= 2 and pose_key not in ("sleep", "loaf"):
@@ -2500,7 +2510,10 @@ class PetActor:
             return None
         u = (lx - left) / float(max(1, right - left))
         v = (ly - top) / float(max(1, bottom - top))
-        zones = self.poses.pose(self.pose).get("hit_zones") or {}
+        pose_def = self.poses.pose(self.pose)
+        if bool(pose_def.get("flip_x")) ^ bool(self.facing_flip and self.pose == "play"):
+            u = 1.0 - u
+        zones = pose_def.get("hit_zones") or {}
         for name in ("head", "body", "tail", "paw"):
             rect = zones.get(name)
             if isinstance(rect, list) and len(rect) == 4 and rect[0] <= u <= rect[2] and rect[1] <= v <= rect[3]:
@@ -3339,6 +3352,12 @@ class OffWorkCatLayeredApp:
                 or self.cat1.purr_timer > 0.0
                 or abs(self.cat1.hop_y) > 0.5
                 or self.cat1._pose_blend < 0.99
+                or (self.partner_enabled and (
+                    self.cat2.react_timer > 0.0
+                    or self.cat2.purr_timer > 0.0
+                    or abs(self.cat2.hop_y) > 0.5
+                    or self.cat2._pose_blend < 0.99
+                ))
                 or self._effective_card_style() == "mini"
             )
             target_fps = base_fps if busy else min(base_fps, 12)
@@ -3538,7 +3557,7 @@ class OffWorkCatLayeredApp:
 
         if not self.is_rest_day:
             milestones = list(self.cfg.data.get("offwork_reminders_min", [30, 15, 5]))
-            hit = self.reminder_tracker.check(now.strftime("%Y-%m-%d"), state.phase, state.remaining_seconds, milestones)
+            hit = self.reminder_tracker.check(state.shift_date, state.phase, state.remaining_seconds, milestones)
             if hit is not None and not self.clocked_out_today:
                 self._trigger_offwork_milestone(hit)
 
@@ -3875,9 +3894,13 @@ class OffWorkCatLayeredApp:
 
     def _status_badge_info(self) -> 'tuple[str, tuple[int, int, int, int]]':
         if self.pomo_active:
+            if self.pomo_paused:
+                return str(self.ui.get("status_pomo_paused", "已暂停")), (180, 146, 86, 255)
             extra = " 第%d轮" % self.pomo_round if self.pomo_round > 0 else ""
             return str(self.ui.get("status_pomo", "专注中")) + extra, (255, 99, 71, 255)
         if self.pomo_on_break:
+            if self.pomo_paused:
+                return str(self.ui.get("status_pomo_paused", "已暂停")), (180, 146, 86, 255)
             extra = " 长休" if self.pomo_long_break else ""
             return str(self.ui.get("status_break", "休息中")) + extra, (86, 180, 233, 255)
         if self.is_rest_day:
@@ -4214,8 +4237,8 @@ class OffWorkCatLayeredApp:
             b_alpha = min(1.0, elapsed / 0.10) * fade
             pop_y_off = int((1.0 - min(1.0, pop_t)) * 9.0)
             if abs(pop - 1.0) > 0.02:
-                sw = max(24, int(b_img.width * max(0.65, min(1.08, pop))))
-                sh = max(14, int(b_img.height * max(0.65, min(1.08, pop))))
+                sw = min(self.WIN_W, max(24, int(b_img.width * max(0.65, min(1.08, pop)))))
+                sh = max(14, int(b_img.height * (sw / float(max(1, b_img.width)))))
                 b_img = b_img.resize((sw, sh), _RES.BILINEAR)
             if b_alpha < 0.99:
                 br, bg, bb, ba = b_img.split()
@@ -4286,7 +4309,7 @@ class OffWorkCatLayeredApp:
         enabled = self._health_enabled()
         if not enabled:
             return ""
-        if not self._health_queue:
+        if self._health_queue != enabled:
             self._health_queue = list(enabled)
             self._health_index = 0
         cat = self._health_queue[self._health_index % len(self._health_queue)]
@@ -4299,11 +4322,12 @@ class OffWorkCatLayeredApp:
         every = int(self.cfg.data.get("pomo_long_break_every", 4) or 0)
         short_min = max(1, int(self.cfg.data.get("pomo_break_min", 5)))
         long_min = max(1, int(self.cfg.data.get("pomo_long_break_min", 15)))
-        self.pomo_round += 1
         today = datetime.now().strftime("%Y-%m-%d")
         if self.pomo_rounds_date != today:
             self.pomo_rounds_date = today
             self.pomo_rounds_done_today = 0
+            self.pomo_round = 0
+        self.pomo_round += 1
         self.pomo_rounds_done_today += 1
         self.pomo_long_break = bool(every > 0 and self.pomo_round % every == 0)
         break_min = long_min if self.pomo_long_break else short_min
@@ -5031,6 +5055,9 @@ class OffWorkCatLayeredApp:
             self._show_bubble("收起激光笔啦，喘口气~", 2.2, force=True, priority=75)
             self._render_frame()
         else:
+            if self.toy.mode == "snack_toss" and self.toy.toss_snack_id:
+                self._finish_snack_catch(self.toy.toss_snack_id)
+                self.toy.stop_all()
             if self.toy.mode == "fish_catch":
                 self._stop_fish_game_action()
             elif self.toy.mode == "feather":
@@ -5049,6 +5076,9 @@ class OffWorkCatLayeredApp:
         if self.toy.mode == "fish_catch":
             self._stop_fish_game_action()
             return
+        if self.toy.mode == "snack_toss" and self.toy.toss_snack_id:
+            self._finish_snack_catch(self.toy.toss_snack_id)
+            self.toy.stop_all()
         came_from_play_toy = self.toy.mode in ("laser", "feather")
         if self.toy.mode == "laser":
             self.toy.stop_laser()
@@ -5560,7 +5590,7 @@ class OffWorkCatLayeredApp:
             for item in tree.get_children():
                 tree.delete(item)
             grace_min = max(0, int(self.cfg.data.get("overtime_grace_min", 5)))
-            st = self.record_store.summarize()
+            st = self.record_store.summarize(schedule=self.cfg.data.get("schedule"))
             summary_var.set(cat_custom.safe_format(str(self.ui.get("records_summary_tpl", "This Month: {month_late} late | {month_ot}")), {
                 "month_late": st["month_late_days"], "month_ot": format_overtime_hm(st["month_overtime_min"]),
                 "month_ontime": st["month_on_time_days"], "month_early": st.get("month_early_days", 0), "streak": st["on_time_streak"],
@@ -5584,6 +5614,7 @@ class OffWorkCatLayeredApp:
             sel_date = sel[0] if sel else datetime.now().strftime("%Y-%m-%d")
             existing = self.record_store.get_record(sel_date)
             dlg = tk.Toplevel(root)
+            dlg.transient(root)
             dlg.title(self.ui.get("edit_rec_title", "Add / Edit Clock-Out"))
             dlg.attributes("-topmost", True)
             dlg.resizable(False, False)
@@ -5599,16 +5630,18 @@ class OffWorkCatLayeredApp:
                 tk.Entry(dlg, textvariable=var, width=18, bg=col["entry"], fg=col["fg"], insertbackground=col["fg"]).grid(row=i, column=1, pady=4, padx=(8, 0))
 
             def save_edit() -> 'None':
+                target_date = v_date.get().strip()
                 try:
-                    datetime.strptime(v_date.get().strip(), "%Y-%m-%d")
+                    datetime.strptime(target_date, "%Y-%m-%d")
                     parse_hhmm(v_time.get().strip())
                 except ValueError as exc:
                     messagebox.showerror("错误", str(exc), parent=dlg)
                     return
-                rec_ws = str(existing.get("work_start") or self.cfg.data["work_start"]) if existing else self.cfg.data["work_start"]
-                rec_we = str(existing.get("work_end") or self.cfg.data["work_end"]) if existing else self.cfg.data["work_end"]
-                grace_min = max(0, int(existing.get("grace_min", 5))) if (existing and "grace_min" in existing) else max(0, int(self.cfg.data.get("overtime_grace_min", 5)))
-                self.record_store.upsert_manual_record(v_date.get().strip(), rec_ws, rec_we, v_time.get().strip(), grace_min, v_note.get())
+                target_existing = self.record_store.get_record(target_date)
+                rec_ws = str(target_existing.get("work_start") or self.cfg.data["work_start"]) if target_existing else self.cfg.data["work_start"]
+                rec_we = str(target_existing.get("work_end") or self.cfg.data["work_end"]) if target_existing else self.cfg.data["work_end"]
+                grace_min = max(0, int(target_existing.get("grace_min", 5))) if (target_existing and "grace_min" in target_existing) else max(0, int(self.cfg.data.get("overtime_grace_min", 5)))
+                self.record_store.upsert_manual_record(target_date, rec_ws, rec_we, v_time.get().strip(), grace_min, v_note.get())
                 self._pill_cache_key = None
                 self._update_countdown()
                 dlg.destroy()
@@ -5734,7 +5767,9 @@ class OffWorkCatLayeredApp:
 
         col = self._dialog_colors()
         accent = "#FF9A56"
-        pid, pdir = self._ensure_editable_persona()
+        # Defer creating/mutating custom persona until Save is clicked (Cancel leaves disk untouched)
+        cur_pid = str(self.cfg.data.get("customization", {}).get("active_persona", "default") or "default").strip()
+        pdir = (BASE_DIR / "custom" / "personas" / cur_pid) if cur_pid != "default" else None
         parent = self._get_tk_root()
         root = tk.Toplevel(parent)
         root.title("猫咪与语句")
@@ -5744,6 +5779,8 @@ class OffWorkCatLayeredApp:
         root.configure(bg=col["bg"])
 
         def read_doc(name: 'str') -> 'dict[str, Any]':
+            if pdir is None:
+                return {}
             p = pdir / name
             if not p.exists():
                 return {}
@@ -5894,7 +5931,8 @@ class OffWorkCatLayeredApp:
             name = v_name.get().strip() or "小猫"
             user = v_user.get().strip() or "铲屎官"
             breed = v_breed.get() if v_breed.get() in BREED_KEYS else "cow"
-            if self._save_core_profile(pid, pdir, name, user, breed, items):
+            pid_save, pdir_save = self._ensure_editable_persona()
+            if self._save_core_profile(pid_save, pdir_save, name, user, breed, items):
                 status_var.set("保存好啦：%s 现在叫「%s」，会叫你「%s」，共 %d 句。" % (BREED_LABELS.get(breed, breed), name, user, len(items)))
                 root.title("猫咪与语句 - " + self.persona_rt.name)
                 refresh_list(0)
@@ -6214,8 +6252,8 @@ class OffWorkCatLayeredApp:
                                 refresh_all()
                             tk.Button(row, text="摘下" if worn else "穿戴", command=_tog, bg=col["ok"] if worn else col["btn"], fg=col["fg"], bd=0, padx=7, pady=1, font=("Microsoft YaHei UI", 8)).pack(side=tk.RIGHT)
                         else:
-                            def _buy_a(a_id: 'str' = aid) -> 'None':
-                                _, msg = self.life.buy_accessory(a_id)
+                            def _buy_a(a_id: 'str' = aid, w_who: 'str' = who) -> 'None':
+                                _, msg = self.life.buy_accessory(a_id, target=w_who)
                                 status_var.set(msg)
                                 self._check_badges()
                                 self._render_frame()
@@ -6304,19 +6342,22 @@ class OffWorkCatLayeredApp:
 
         def save_and_close() -> 'None':
             try:
-                parse_hhmm(v_start.get())
-                parse_hhmm(v_end.get())
+                sh, sm = parse_hhmm(v_start.get())
+                eh, em = parse_hhmm(v_end.get())
                 grace_m = int(v_grace.get())
                 op = float(v_opacity.get())
             except ValueError as exc:
                 messagebox.showerror("错误", str(exc), parent=root)
+                return
+            if (sh, sm) == (eh, em):
+                messagebox.showerror("错误", "上班时间与下班时间不能相同", parent=root)
                 return
             if not (0 <= grace_m <= 120) or not (0.5 <= op <= 1.0):
                 messagebox.showerror("错误", "数值超出有效范围", parent=root)
                 return
 
             self.cfg.data.update({
-                "work_start": v_start.get().strip(), "work_end": v_end.get().strip(),
+                "work_start": f"{sh:02d}:{sm:02d}", "work_end": f"{eh:02d}:{em:02d}",
                 "overtime_grace_min": grace_m, "opacity": op,
                 "dock_to_window": bool(v_dock.get()), "always_on_top": bool(v_pin.get()),
             })
@@ -6817,8 +6858,60 @@ def run_self_tests() -> 'None':
         f"Spring diverged at dt=0.1: squish={sp_actor.squish}, vel={sp_actor.squish_vel}"
     )
 
+    # Batch 2 regression checks: cross-midnight shifts/reminders, streak, partner wardrobe, custom engine
+    sched_wd = {"workdays": [0, 1, 2, 3, 4], "holidays": [], "makeup_workdays": []}
+    # Friday 2026-12-11 night shift 22:00-06:00 checked at Saturday 01:00 stays working
+    s_fri_night = CountdownEngine.compute(datetime(2026, 12, 12, 1, 0, 0), "22:00", "06:00", sched_wd)
+    assert s_fri_night.phase.startswith("working") and s_fri_night.shift_date == "2026-12-11", f"Night shift broken: {s_fri_night}"
+    # Monday 2026-12-14 01:00 after rest Sunday stays rest_day (no fabricated Sunday night shift)
+    s_sun_night = CountdownEngine.compute(datetime(2026, 12, 14, 1, 0, 0), "22:00", "06:00", sched_wd)
+    assert s_sun_night.phase == "rest_day", f"Fabricated Sunday shift: {s_sun_night}"
+
+    # Reminder tracker must not fire false working milestone on before_work -> working transition
+    rt2 = OffWorkReminderTracker()
+    assert rt2.check("2026-12-07", "before_work", 3600, [30, 15, 5]) is None
+    assert rt2.check("2026-12-07", "working_early", 1200, [30, 15, 5]) is None
+
+    with tempfile.TemporaryDirectory() as reg2_tmp:
+        reg2_dir = Path(reg2_tmp)
+        # on_time_streak counts "early" as on-time and respects schedule
+        rs2 = OffWorkRecordStore(reg2_dir / "rec2.json")
+        rs2.records = {
+            "2026-12-10": {"date": "2026-12-10", "status": "early", "clock_out_time": "17:55", "overtime_min": 0},
+            "2026-12-11": {"date": "2026-12-11", "status": "on_time", "clock_out_time": "18:02", "overtime_min": 0},
+        }
+        sm2 = rs2.summarize(ref_date=datetime(2026, 12, 11, 18, 5, 0), schedule=sched_wd)
+        assert sm2["on_time_streak"] == 2, f"Expected streak 2, got {sm2}"
+
+        # Partner wardrobe purchase equips onto cat2, not cat1
+        ls2 = cat_life.CatLifeStore(reg2_dir / "life2.json")
+        ls2.data["coins"] = 200
+        ok_b, _ = ls2.buy_accessory("sunglasses", target="cat2")
+        assert ok_b and ls2.data["partner_equipped"]["head"] == "sunglasses" and ls2.data["equipped"]["head"] != "sunglasses"
+
+        # Custom engine: wrap_display termination, ID_RE newline rejection, pool weight preservation, non-destructive migration
+        assert cat_custom.wrap_display("小猫", max_units=1, max_lines=0) == ["小", "猫"]
+        assert not cat_custom.ID_RE.match("my-cat\n")
+        _, _, m_pools, _ = cat_custom.merge_poses({"idle_pools": {"working_mid": [{"pose": "sleep", "weight": 3.5}]}})
+        assert m_pools["working_mid"][0]["weight"] == 3.5
+        v_errs = cat_custom.validate_poses(
+            {"poses": {"sit": {"breath": "bad", "particles": 123, "hit_zones": {"head": [0.8, 0.1, 0.2, 0.5]}}},
+             "bindings": {"pet": {"by_zone": ["not-a-dict"]}}},
+            reg2_dir,
+        )
+        assert len(v_errs) >= 4, f"Expected >=4 validation errors, got {v_errs}"
+
+        # Existing my-cat persona must not be overwritten by legacy migration
+        existing_mc = reg2_dir / "custom" / "personas" / "my-cat"
+        existing_mc.mkdir(parents=True, exist_ok=True)
+        (existing_mc / "persona.json").write_text('{"id": "my-cat", "name": "KeepMe"}', encoding="utf-8")
+        mig_cfg = {"customization": {"migrated": False, "active_persona": "default"}, "prompts": {"off_work": ["Custom!"]}, "interactions": {}}
+        mig_id, mig_ok = cat_custom.migrate_legacy_config(mig_cfg, reg2_dir, {"off_work": ["Default"]}, {})
+        assert mig_ok and mig_id and mig_id != "my-cat"
+        assert "KeepMe" in (existing_mc / "persona.json").read_text(encoding="utf-8")
+
     assert set(THEMES.keys()) == set(THEME_KEYS)
-    print("All self-tests passed (fonts/glyphs, zero-overlap, edge-bounds, toy exits, 20-cycle phrases, 3x3 render, batch1-regressions).")
+    print("All self-tests passed (fonts/glyphs, zero-overlap, edge-bounds, toy exits, 20-cycle phrases, 3x3 render, batch1+2-regressions).")
 
 
 def main() -> 'int':

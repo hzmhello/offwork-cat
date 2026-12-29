@@ -43,9 +43,9 @@ PHASES = frozenset({
 
 PALETTE_KEYS = ("accent", "bubble_bg", "bubble_border", "bubble_fg", "card_accent")
 GENDERS = ("female", "male", "neutral")
-HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
-ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
-FIELD_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}\Z")
+ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}\Z")
+FIELD_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\Z")
 
 
 # ---------------------------------------------------------------------------
@@ -89,6 +89,8 @@ def truncate_display(text, max_units, ellipsis="…"):
 def wrap_display(text, max_units, max_lines=2):
     """Wrap text by display width, preferring punctuation/space break points."""
     text = str(text)
+    if max_units <= 0:
+        return [""]
     if " | " in text:
         parts = [p.strip() for p in text.split(" | ", 1)]
         lines = [truncate_display(p, max_units) for p in parts]
@@ -110,6 +112,8 @@ def wrap_display(text, max_units, max_lines=2):
             cut = idx + 1
             if ch in "，。！？；、,.!?; ":
                 last_break = idx + 1
+        if cut == 0:
+            cut = 1
         if cut >= len(remaining):
             lines.append(remaining)
             return lines
@@ -755,7 +759,7 @@ def merge_poses(poses_data, default_poses=None, default_bindings=None, default_p
 
     for key, pool in (data.get("idle_pools") or {}).items():
         if isinstance(pool, list):
-            pools[key] = [p["pose"] for p in _normalize_pool(pool)]
+            pools[key] = _normalize_pool(pool)
 
     sw = data.get("idle_switch_sec")
     if isinstance(sw, list) and len(sw) == 2:
@@ -1122,19 +1126,30 @@ def validate_poses(data, persona_dir=None):
                 errors.append(_err(f, path + ".frame_durations", "BAD_TYPE", "frame_durations must be <=12 floats in 0.02-10.0"))
         if "scale" in pose:
             _check_range(pose["scale"], 0.5, 2.0, f, path + ".scale", errors)
-        if "breath" in pose and isinstance(pose["breath"], dict):
-            if "amplitude" in pose["breath"]:
-                _check_range(pose["breath"]["amplitude"], 0.0, 0.05, f, path + ".breath.amplitude", errors)
-            if "speed" in pose["breath"]:
-                _check_range(pose["breath"]["speed"], 0.2, 4.0, f, path + ".breath.speed", errors)
+        if "breath" in pose:
+            if not isinstance(pose["breath"], dict):
+                errors.append(_err(f, path + ".breath", "BAD_TYPE", "breath 应为对象"))
+            else:
+                if "amplitude" in pose["breath"]:
+                    _check_range(pose["breath"]["amplitude"], 0.0, 0.05, f, path + ".breath.amplitude", errors)
+                if "speed" in pose["breath"]:
+                    _check_range(pose["breath"]["speed"], 0.2, 4.0, f, path + ".breath.speed", errors)
+        if "particles" in pose and not isinstance(pose["particles"], dict):
+            errors.append(_err(f, path + ".particles", "BAD_TYPE", "particles 应为对象"))
         zones = pose.get("hit_zones")
         if zones is not None:
             if not isinstance(zones, dict):
                 errors.append(_err(f, path + ".hit_zones", "BAD_TYPE", "hit_zones 应为对象"))
             else:
                 for zname, rect in zones.items():
-                    if not (isinstance(rect, list) and len(rect) == 4 and all(isinstance(v, (int, float)) and 0 <= v <= 1 for v in rect)):
-                        errors.append(_err(f, path + ".hit_zones." + zname, "BAD_RECT", "命中区需为 [x1,y1,x2,y2]，取值 0–1"))
+                    if not (
+                        isinstance(rect, list)
+                        and len(rect) == 4
+                        and all(isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1 for v in rect)
+                        and rect[0] <= rect[2]
+                        and rect[1] <= rect[3]
+                    ):
+                        errors.append(_err(f, path + ".hit_zones." + zname, "BAD_RECT", "命中区需为 [x1,y1,x2,y2]，取值 0–1 且 x1<=x2, y1<=y2"))
     bindings = data.get("bindings") or {}
     if not isinstance(bindings, dict):
         errors.append(_err(f, "bindings", "BAD_TYPE", "bindings 应为对象"))
@@ -1147,9 +1162,13 @@ def validate_poses(data, persona_dir=None):
             continue
         targets = []
         if key == "pet":
-            for zname, zone in (binding.get("by_zone") or {}).items():
-                if isinstance(zone, dict):
-                    targets.append((path + ".by_zone." + zname, zone))
+            by_zone = binding.get("by_zone")
+            if by_zone is not None and not isinstance(by_zone, dict):
+                errors.append(_err(f, path + ".by_zone", "BAD_TYPE", "by_zone 应为对象"))
+            elif isinstance(by_zone, dict):
+                for zname, zone in by_zone.items():
+                    if isinstance(zone, dict):
+                        targets.append((path + ".by_zone." + zname, zone))
             if isinstance(binding.get("default"), dict):
                 targets.append((path + ".default", binding["default"]))
         else:
@@ -1160,9 +1179,11 @@ def validate_poses(data, persona_dir=None):
             if isinstance(pose_val, str):
                 steps = [pose_val]
             elif isinstance(pose_val, list):
-                for step in pose_val:
+                for sidx, step in enumerate(pose_val):
                     if isinstance(step, dict) and isinstance(step.get("pose"), str):
                         steps.append(step["pose"])
+                        if "sec" in step:
+                            _check_range(step["sec"], 0.1, 300.0, f, "%s.pose[%d].sec" % (tpath, sidx), errors)
             for pkey in steps:
                 if pkey not in known_poses:
                     errors.append(_err(f, tpath + ".pose", "UNKNOWN_POSE", "引用了未定义的姿态：%s" % pkey))
@@ -1410,13 +1431,20 @@ def migrate_legacy_config(cfg_data, base_dir, default_prompts, default_interacti
         return None, True
 
     base = Path(base_dir)
-    pdir = base / "custom" / "personas" / "my-cat"
+    target_id = "my-cat"
+    pdir = base / "custom" / "personas" / target_id
+    if pdir.exists():
+        idx = 1
+        while (base / "custom" / "personas" / f"my-cat-migrated-{idx}").exists():
+            idx += 1
+        target_id = f"my-cat-migrated-{idx}"
+        pdir = base / "custom" / "personas" / target_id
     try:
         pdir.mkdir(parents=True, exist_ok=True)
         persona_doc = {
             "_note": "由旧版 offwork_cat_config.json 自动迁移生成，可自由修改。",
             "schema_version": SCHEMA_VERSION,
-            "id": "my-cat",
+            "id": target_id,
             "name": "小猫",
             "user_name": "铲屎官",
         }
@@ -1424,9 +1452,11 @@ def migrate_legacy_config(cfg_data, base_dir, default_prompts, default_interacti
         buckets = {}
         for key, val in diffs.items():
             if isinstance(val, list):
-                buckets[key] = {"mode": "replace", "items": val}
-            elif isinstance(val, str):
-                buckets[key] = {"mode": "replace", "items": [val]}
+                clean_list = [str(s).strip() for s in val if isinstance(s, str) and s.strip()]
+                if clean_list:
+                    buckets[key] = {"mode": "replace", "items": clean_list}
+            elif isinstance(val, str) and val.strip():
+                buckets[key] = {"mode": "replace", "items": [val.strip()]}
         (pdir / "phrases.json").write_text(
             json.dumps({"schema_version": SCHEMA_VERSION, "buckets": buckets}, ensure_ascii=False, indent=2),
             encoding="utf-8",
@@ -1439,6 +1469,6 @@ def migrate_legacy_config(cfg_data, base_dir, default_prompts, default_interacti
     except OSError:
         return None, False
 
-    custom["active_persona"] = "my-cat"
+    custom["active_persona"] = target_id
     custom["migrated"] = True
-    return "my-cat", True
+    return target_id, True

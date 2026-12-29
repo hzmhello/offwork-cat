@@ -156,7 +156,8 @@ def remove_chroma_green(rgb_img: Image.Image) -> Image.Image:
     alpha = np.where(bg_region, 0.0, 255.0)
 
     # Soft feather for pixels inside bg_region right next to subject (JPEG halo)
-    soft_fg_halo = bg_region & (excess < KEY_EXCESS_FULL)
+    fg_border = _dilate_bool(~bg_region, iters=2)
+    soft_fg_halo = bg_region & fg_border & (excess < KEY_EXCESS_FULL)
     ramp = np.clip((KEY_EXCESS_FULL - excess) / max(1.0, KEY_EXCESS_FULL - KEY_EXCESS_EDGE), 0.0, 1.0)
     alpha = np.where(soft_fg_halo, ramp * 180.0, alpha)
 
@@ -519,13 +520,18 @@ def process_all() -> dict[str, list[str]]:
 
     for breed in BREEDS:
         src_dir = BACKUP_BREEDS_DIR / breed
+        if not src_dir.is_dir():
+            print(f"[SKIP] Missing source breed folder: {src_dir}")
+            continue
+        src_pngs = sorted(src_dir.glob("*.png"))
+        if not src_pngs:
+            print(f"[SKIP] No PNGs found in: {src_dir}")
+            continue
         dst_dir = OUT_BREEDS_DIR / breed
         dst_dir.mkdir(parents=True, exist_ok=True)
-        # Clean previously generated _f*.png so re-runs are deterministic
-        for old_f in dst_dir.glob("*_f*.png"):
-            old_f.unlink()
+        staged: dict[str, Image.Image] = {}
 
-        for src_path in sorted(src_dir.glob("*.png")):
+        for src_path in src_pngs:
             pose = src_path.stem
             if pose in MULTIFRAME_POSES:
                 sheet_path = _find_latest_sheet(breed, pose)
@@ -541,8 +547,8 @@ def process_all() -> dict[str, list[str]]:
                     shared_scale = min(max_w / float(union_w), max_h / float(union_h))
                     norm_frames = [normalize_to_canvas(fr, pose, scale_override=shared_scale) for fr in frames]
                     for idx, nf in enumerate(norm_frames, start=1):
-                        nf.save(dst_dir / f"{pose}_f{idx}.png", optimize=True)
-                    norm_frames[0].save(dst_dir / f"{pose}.png", optimize=True)
+                        staged[f"{pose}_f{idx}.png"] = nf
+                    staged[f"{pose}.png"] = norm_frames[0]
                     halo_avg = sum(_halo_ratio(nf) for nf in norm_frames) / 4.0
                     print(f"[AI 4f] {breed}/{pose}: from {sheet_path.name}, shared_scale={shared_scale:.3f}, halo={halo_avg:.2f}")
                     summary["ai_sheets"].append(f"{breed}/{pose}")
@@ -556,8 +562,8 @@ def process_all() -> dict[str, list[str]]:
                 norm_base = normalize_to_canvas(cleaned, pose)
                 proc_frames = build_procedural_frames(norm_base, pose)
                 for idx, pf in enumerate(proc_frames, start=1):
-                    pf.save(dst_dir / f"{pose}_f{idx}.png", optimize=True)
-                norm_base.save(dst_dir / f"{pose}.png", optimize=True)
+                    staged[f"{pose}_f{idx}.png"] = pf
+                staged[f"{pose}.png"] = norm_base
                 print(f"[PROC 4f] {breed}/{pose}: halo={_halo_ratio(norm_base):.2f}")
                 summary["procedural_fallback"].append(f"{breed}/{pose}")
             else:
@@ -565,8 +571,15 @@ def process_all() -> dict[str, list[str]]:
                 if pose in ("loaf", "lie"):
                     cleaned = strip_baked_grey_shadow(cleaned)
                 norm = normalize_to_canvas(cleaned, pose)
-                norm.save(dst_dir / f"{pose}.png", optimize=True)
+                staged[f"{pose}.png"] = norm
                 summary["static_normalized"].append(f"{breed}/{pose}")
+
+        # Only replace existing frames after all poses for this breed succeeded
+        for old_f in dst_dir.glob("*_f*.png"):
+            if old_f.name not in staged:
+                old_f.unlink()
+        for fname, img_out in staged.items():
+            img_out.save(dst_dir / fname, optimize=True)
 
         if WRITE_CONTACT_SHEETS:
             build_contact_sheet(breed, CONTACT_SHEET_DIR, (255, 252, 245), "light")
