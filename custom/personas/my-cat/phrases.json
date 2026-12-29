@@ -1,0 +1,110 @@
+{
+  "schema_version": 1,
+  "buckets": {
+    "single_click": {
+      "mode": "replace",
+      "items": [
+        {
+          "text": "喵呜~ 摸摸头好舒服呀",
+          "weight": 1.0,
+          "enabled": true
+        },
+        {
+          "text": "呼噜呼噜... 我一直在陪你工作哦",
+          "weight": 1.0,
+          "enabled": true
+        },
+        {
+          "text": "再忙也要记得站起来伸伸懒腰",
+          "weight": 1.0,
+          "enabled": true
+        },
+        {
+          "text": "蹭蹭你的手心，继续加油呀！",
+          "weight": 1.0,
+          "enabled": true
+        },
+        {
+          "text": "喵~ 被你发现我在窗口偷看啦",
+          "weight": 1.0,
+          "enabled": true
+        },
+        {
+          "text": "嗯？是要给我小鱼干了吗？",
+          "weight": 1.0,
+          "enabled": true
+        },
+        {
+          "text": "你点我一下，我开心一整天！",
+          "weight": 1.0,
+          "enabled": true
+        },
+        {
+          "text": "乖乖当你的专属桌面监工~",
+          "weight": 1.0,
+          "enabled": true
+        },
+        {
+          "text": "今天的代码一定一把编译通过！",
+          "weight": 1.0,
+          "enabled": true
+        },
+        {
+          "text": "呜哇，手感软乎乎的吧~",
+          "weight": 1.0,
+          "enabled": true
+        },
+        {
+          "text": "小猫对你发射一枚治愈电波！",
+          "weight": 1.0,
+          "enabled": true
+        },
+        {
+          "text": "嘘，别告诉老板我们在偷偷摸鱼",
+          "weight": 1.0,
+          "enabled": true
+        },
+        {
+          "text": "耳朵动了一下，收到你的信号啦",
+          "weight": 1.0,
+          "enabled": true
+        },
+        {
+          "text": "累了就多点点我，我随时都在",
+          "weight": 1.0,
+          "enabled": true
+        },
+        {
+          "text": "喵呜，要不要顺便喝一口水呀？",
+          "weight": 1.0,
+          "enabled": true
+        },
+        {
+          "text": "你认真工作的样子超级迷人，喵~",
+          "weight": 1.0,
+          "enabled": true
+        },
+        {
+          "text": "去钓鱼啦~",
+          "weight": 1.0,
+          "enabled": true
+        },
+        {
+          "text": "今天也辛苦啦，要不要靠着我歇一会儿？",
+          "weight": 1.0,
+          "enabled": true
+        },
+        {
+          "text": "深呼吸一下，把烦恼都呼出去吧",
+          "weight": 1.0,
+          "enabled": true
+        },
+        {
+          "text": "不管今天多忙，我都乖乖陪着你",
+          "weight": 1.0,
+          "enabled": true
+        }
+      ]
+    }
+  }
+}

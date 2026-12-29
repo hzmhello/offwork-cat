@@ -1,0 +1,34 @@
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Build / packaging outputs
+build/
+dist/
+*.egg-info/
+
+# Local backups & temporary files
+*.bak
+*.bak_*
+*.tmp
+*.temp
+*.log
+assets/_backup_*/
+tools/backup_breeds/
+tools/raw_sheets/
+tools/contact_sheets/
+
+# Personal runtime state & exported records (auto-generated on first run)
+offwork_cat_config.json
+offwork_cat_life.json
+offwork_cat_records.json
+offwork_records_*.csv
+custom/backups/
+custom/last_error.json
+
+# OS / IDE metadata
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

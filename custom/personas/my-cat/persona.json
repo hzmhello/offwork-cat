@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "id": "my-cat",
+  "name": "小猫",
+  "user_name": "铲屎官",
+  "breed": "奶牛猫",
+  "gender": "neutral",
+  "pronoun": "TA",
+  "age": "",
+  "backstory": "",
+  "personality": {
+    "traits": [],
+    "energy": 0.6,
+    "clinginess": 0.6,
+    "foodie": 0.5,
+    "vocal": 0.5,
+    "laziness": 0.4
+  },
+  "voice": {
+    "tone": "治愈",
+    "self_ref": "我",
+    "particles": [
+      "喵"
+    ],
+    "emoji": false,
+    "max_chars": 18,
+    "dialect": "none"
+  },
+  "routine": {
+    "sleep_hours": [
+      "23:00",
+      "07:00"
+    ],
+    "active_hours": [
+      "07:00",
+      "23:00"
+    ],
+    "nap_chance": 0.3,
+    "greet_on_return": true
+  },
+  "likes": [],
+  "dislikes": [],
+  "portrait": {
+    "sprites_dir": "sprites",
+    "scale": 1.0,
+    "anchor": [
+      0.5,
+      1.0
+    ],
+    "flip_x": false,
+    "palette": {}
+  },
+  "partner": {
+    "enabled": false,
+    "persona_id": "default-partner",
+    "name": "暖橘",
+    "offset_x": 58
+  },
+  "levels": [],
+  "_note": "由应用创建，可自由修改。"
+}
