@@ -43,11 +43,13 @@ from PIL import Image  # noqa: E402
 try:
     import AppKit  # type: ignore
     import Foundation  # type: ignore
+    import objc  # type: ignore
     from PyObjCTools import AppHelper  # type: ignore
     HAS_APPKIT = True
 except Exception:
     AppKit = None  # type: ignore
     Foundation = None  # type: ignore
+    objc = None  # type: ignore
     AppHelper = None  # type: ignore
     HAS_APPKIT = False
 
@@ -246,7 +248,7 @@ if HAS_APPKIT:
         """Weakly coordinated timer target to avoid retain cycles."""
 
         def initWithApp_(self, app: Any) -> Any:
-            self = AppKit.NSObject.init(self)
+            self = objc.super(_TimerProxy, self).init()
             if self is None:
                 return None
             self._app = app
@@ -282,7 +284,7 @@ if HAS_APPKIT:
         """Flipped transparent NSView displaying rendered RGBA pet frames."""
 
         def initWithFrame_app_(self, frame: Any, app: Any) -> Any:
-            self = AppKit.NSView.initWithFrame_(self, frame)
+            self = objc.super(_CatCanvasView, self).initWithFrame_(frame)
             if self is None:
                 return None
             self._app = app
@@ -301,7 +303,7 @@ if HAS_APPKIT:
             return True
 
         def updateTrackingAreas(self) -> None:
-            AppKit.NSView.updateTrackingAreas(self)
+            objc.super(_CatCanvasView, self).updateTrackingAreas()
             if self._tracking_area is not None:
                 self.removeTrackingArea_(self._tracking_area)
             opts = (
@@ -365,7 +367,7 @@ if HAS_APPKIT:
             if int(event.keyCode()) == 53:  # Escape
                 self._app._exit_active_toy_mode()
             else:
-                AppKit.NSView.keyDown_(self, event)
+                objc.super(_CatCanvasView, self).keyDown_(event)
 
 
 class MacOffWorkCatApp(oc.OffWorkCatLayeredApp):
