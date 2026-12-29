@@ -109,12 +109,13 @@ _TRANSPOSE = getattr(Image, "Transpose", Image)
 # Frozen PyInstaller builds keep config/records next to the exe on Windows,
 # or inside Application Support on macOS (.app bundles may be read-only).
 if getattr(sys, "frozen", False):
+    _exe_dir = Path(sys.executable).resolve().parent
     if IS_MACOS:
         BASE_DIR = Path.home() / "Library" / "Application Support" / "OffWorkCat"
         BASE_DIR.mkdir(parents=True, exist_ok=True)
     else:
-        BASE_DIR = Path(sys.executable).resolve().parent
-    BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", BASE_DIR))
+        BASE_DIR = _exe_dir
+    BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", _exe_dir))
 else:
     BASE_DIR = Path(__file__).resolve().parent
     BUNDLE_DIR = BASE_DIR
@@ -128,12 +129,17 @@ MAC_LAUNCH_AGENT_LABEL = "com.hzmhello.offworkcat"
 # Win32 constants
 WS_POPUP = 0x80000000
 WS_VISIBLE = 0x10000000
+WS_CAPTION = 0x00C00000
+WS_THICKFRAME = 0x00040000
 WS_EX_TOPMOST = 0x00000008
 WS_EX_TOOLWINDOW = 0x00000080
 WS_EX_LAYERED = 0x00080000
 WS_EX_NOACTIVATE = 0x08000000
+GWL_STYLE = -16
 
 WM_DESTROY = 0x0002
+WM_ENDSESSION = 0x0016
+WM_CANCELMODE = 0x001F
 WM_KEYDOWN = 0x0100
 VK_ESCAPE = 0x1B
 WM_TIMER = 0x0113
@@ -143,6 +149,7 @@ WM_LBUTTONDBLCLK = 0x0203
 WM_MOUSEMOVE = 0x0200
 WM_RBUTTONUP = 0x0205
 WM_MBUTTONUP = 0x0208
+WM_CAPTURECHANGED = 0x0215
 WM_MOUSEACTIVATE = 0x0021
 MA_NOACTIVATE = 3
 CS_DBLCLKS = 0x0008
@@ -853,6 +860,8 @@ LEGACY_TEXT_FIXES: 'dict[str, str]' = {
 
 
 def parse_hhmm(value: 'str') -> 'tuple[int, int]':
+    if not isinstance(value, str):
+        raise ValueError(f"时间格式无效，请使用 HH:MM：{value!r}")
     parts = value.strip().split(":")
     if len(parts) != 2:
         raise ValueError(f"时间格式无效，请使用 HH:MM：{value!r}")
@@ -894,9 +903,13 @@ def set_macos_autostart(enabled: 'bool') -> 'bool':
         if getattr(sys, "frozen", False):
             args = [str(Path(sys.executable).resolve())]
         else:
-            mac_entry = Path(__file__).resolve().with_name("offwork_cat_mac.py")
+            root_dir = Path(__file__).resolve().parent
+            mac_entry = root_dir / "macos" / "offwork_cat_mac.py"
+            if not mac_entry.exists():
+                mac_entry = root_dir / "offwork_cat_mac.py"
             entry = mac_entry if mac_entry.exists() else Path(__file__).resolve()
-            args = [str(Path(sys.executable).resolve()), str(entry)]
+            # Keep sys.executable unresolved so virtualenv Python symlinks are preserved
+            args = [str(sys.executable), str(entry)]
         import plistlib
         payload = {
             "Label": MAC_LAUNCH_AGENT_LABEL,
@@ -1110,7 +1123,7 @@ class ConfigManager:
         if not self.path.exists():
             return self._sanitize(defaults)
         try:
-            raw_text = self.path.read_text(encoding="utf-8")
+            raw_text = self.path.read_text(encoding="utf-8-sig")
         except OSError as exc:
             self.load_error = f"无法读取配置文件：{exc}"
             self.recovery_mode = True
@@ -1130,7 +1143,11 @@ class ConfigManager:
 
         merged = self._deep_merge(defaults, raw)
         self.legacy_fixed = cat_custom.apply_legacy_text_fixes(merged, LEGACY_TEXT_FIXES)
-        if int(raw.get("config_version", 1)) < CONFIG_VERSION:
+        try:
+            ver = int(raw.get("config_version", 1))
+        except (TypeError, ValueError):
+            ver = 1
+        if ver < CONFIG_VERSION:
             merged["config_version"] = CONFIG_VERSION
         return self._sanitize(merged)
 
@@ -1161,6 +1178,10 @@ class ConfigManager:
             "overtime_nudge_min": (0, 600, int),
             "fps": (10, 30, int),
             "idle_away_sec": (60, 7200, int),
+            "window_x": (-16000, 16000, int),
+            "window_y": (-16000, 16000, int),
+            "dock_offset_right": (0, 4000, int),
+            "affection": (0, 1000000, int),
         }
         for key, (lo, hi, typ) in ranges.items():
             val = data.get(key, defaults.get(key))
@@ -1209,7 +1230,10 @@ class ConfigManager:
                 except (TypeError, ValueError):
                     ps[k] = dv
             try:
-                ps["last_ts"] = max(0.0, float(ps.get("last_ts", 0.0)))
+                lts = float(ps.get("last_ts", 0.0))
+                if math.isnan(lts) or math.isinf(lts):
+                    lts = 0.0
+                ps["last_ts"] = max(0.0, lts)
             except (TypeError, ValueError):
                 ps["last_ts"] = 0.0
 
@@ -1324,25 +1348,47 @@ class OffWorkRecordStore:
         self.path = path
         self.records: 'dict[str, dict[str, Any]]' = self._load()
 
+    def _backup_corrupt(self, raw_text: 'str') -> 'None':
+        try:
+            stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            backup = self.path.with_name(self.path.name + ".bak_corrupt_" + stamp)
+            backup.write_text(raw_text, encoding="utf-8")
+        except OSError:
+            pass
+
     def _load(self) -> 'dict[str, dict[str, Any]]':
         if not self.path.exists():
             return {}
         try:
-            raw = json.loads(self.path.read_text(encoding="utf-8"))
-            if isinstance(raw, dict):
-                recs = raw.get("records", {})
-                if isinstance(recs, dict):
-                    return {str(k): dict(v) for k, v in recs.items() if isinstance(v, dict)}
-        except (OSError, json.JSONDecodeError):
-            pass
+            raw_text = self.path.read_text(encoding="utf-8-sig")
+        except OSError:
+            return {}
+        try:
+            raw = json.loads(raw_text)
+        except (json.JSONDecodeError, ValueError):
+            self._backup_corrupt(raw_text)
+            return {}
+        if not isinstance(raw, dict):
+            self._backup_corrupt(raw_text)
+            return {}
+        recs = raw.get("records", {})
+        if isinstance(recs, dict):
+            return {str(k): dict(v) for k, v in recs.items() if isinstance(v, dict)}
         return {}
 
     def save(self) -> 'None':
         payload = {"version": 1, "records": dict(sorted(self.records.items()))}
+        tmp = self.path.with_name(self.path.name + ".tmp")
         try:
-            self.path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(str(tmp), str(self.path))
         except OSError:
-            pass
+            try:
+                if tmp.exists():
+                    tmp.unlink()
+            except OSError:
+                pass
 
     @staticmethod
     def classify_clock_out(planned_end: 'datetime', actual_dt: 'datetime', grace_min: 'int') -> 'tuple[str, int]':
@@ -1540,8 +1586,12 @@ if IS_WINDOWS:
                 kernel32.GetTickCount64.restype = ctypes.c_ulonglong
                 tick = int(kernel32.GetTickCount64())
             else:
-                tick = int(user32.GetTickCount())
+                kernel32.GetTickCount.restype = wintypes.DWORD
+                tick = int(kernel32.GetTickCount())
             elapsed = (tick - int(info.dwTime)) & 0xFFFFFFFF
+            # Guard 1-tick skew where dwTime is momentarily ahead of tick
+            if elapsed > 0x7FFFFFFF:
+                return 0.0
             return max(0.0, elapsed / 1000.0)
         except Exception:
             return 0.0
@@ -1634,8 +1684,28 @@ if IS_WINDOWS:
     user32.IsWindow.restype = wintypes.BOOL
     user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
     user32.MonitorFromWindow.restype = wintypes.HMONITOR
+    user32.MonitorFromPoint.argtypes = [POINT, wintypes.DWORD]
+    user32.MonitorFromPoint.restype = wintypes.HMONITOR
     user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(MONITORINFO)]
     user32.GetMonitorInfoW.restype = wintypes.BOOL
+    kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+    kernel32.GetModuleHandleW.restype = wintypes.HMODULE
+    user32.SetTimer.argtypes = [wintypes.HWND, ctypes.c_size_t, wintypes.UINT, ctypes.c_void_p]
+    user32.SetTimer.restype = ctypes.c_size_t
+    user32.KillTimer.argtypes = [wintypes.HWND, ctypes.c_size_t]
+    user32.KillTimer.restype = wintypes.BOOL
+    user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.ShowWindow.restype = wintypes.BOOL
+    user32.DestroyWindow.argtypes = [wintypes.HWND]
+    user32.DestroyWindow.restype = wintypes.BOOL
+    user32.SetCapture.argtypes = [wintypes.HWND]
+    user32.SetCapture.restype = wintypes.HWND
+    user32.GetCapture.restype = wintypes.HWND
+    user32.ReleaseCapture.restype = wintypes.BOOL
+    user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.GetWindowLongW.restype = wintypes.LONG
+    user32.DestroyIcon.argtypes = [wintypes.HICON]
+    user32.DestroyIcon.restype = wintypes.BOOL
 else:
     user32 = gdi32 = kernel32 = dwmapi = None
     LRESULT = ctypes.c_ssize_t
@@ -1712,10 +1782,14 @@ class WindowTracker:
         if (rect.right - rect.left) < 220 or (rect.bottom - rect.top) < 140:
             return None
         mon, work = WindowTracker.get_monitor_areas(hwnd)
-        is_full = (
+        covers_mon = (
             rect.left <= mon[0] + 2 and rect.top <= mon[1] + 2
             and rect.right >= mon[2] - 2 and rect.bottom >= mon[3] - 2
         )
+        # Normal maximized windows on taskbar-less secondary monitors have WS_CAPTION / WS_THICKFRAME
+        style = int(user32.GetWindowLongW(hwnd, GWL_STYLE))
+        has_window_chrome = bool((style & WS_CAPTION) == WS_CAPTION or (style & WS_THICKFRAME))
+        is_full = bool(covers_mon and not has_window_chrome)
         return TargetWindowInfo(hwnd, rect.left, rect.top, rect.right, rect.bottom, is_full, work)
 
     @staticmethod
@@ -2041,10 +2115,13 @@ class PetActor:
             if self._pose_blend >= 1.0:
                 self._prev_pose = None
 
-        # Damped harmonic spring for squish (tuned for 30fps liveliness)
+        # Sub-stepped damped harmonic spring for squish (unconditionally stable even at 6 fps / dt=0.1)
         k_sq, d_sq = 155.0, 14.2
-        self.squish_vel += (-k_sq * self.squish - d_sq * self.squish_vel) * dt
-        self.squish = max(-0.24, min(0.55, self.squish + self.squish_vel * dt))
+        n_sub = max(1, int(math.ceil(dt / 0.033)))
+        sdt = dt / float(n_sub)
+        for _ in range(n_sub):
+            self.squish_vel += (-k_sq * self.squish - d_sq * self.squish_vel) * sdt
+            self.squish = max(-0.24, min(0.55, self.squish + self.squish_vel * sdt))
 
         # Gravity + bounce physics for hop_y (negative = upward)
         if self.hop_y < 0.0 or self.hop_vel < 0.0:
@@ -2063,8 +2140,9 @@ class PetActor:
             self.look_dy = 0.0
         target_tilt = self.drag_tilt_target if self.is_dragged else (-self.look_dx * 0.9)
         k_tilt, d_tilt = (95.0, 9.5) if self.is_dragged else (65.0, 14.0)
-        self.tilt_vel += (k_tilt * (target_tilt - self.tilt_deg) - d_tilt * self.tilt_vel) * dt
-        self.tilt_deg = max(-16.0, min(16.0, self.tilt_deg + self.tilt_vel * dt))
+        for _ in range(n_sub):
+            self.tilt_vel += (k_tilt * (target_tilt - self.tilt_deg) - d_tilt * self.tilt_vel) * sdt
+            self.tilt_deg = max(-16.0, min(16.0, self.tilt_deg + self.tilt_vel * sdt))
 
         if self.react_timer > 0.0:
             self.react_timer = max(0.0, self.react_timer - dt)
@@ -2490,14 +2568,21 @@ class OffWorkCatLayeredApp:
     WIN_H = 344
     CAT_BASELINE_Y = 208
 
-    def __init__(self, cfg: 'ConfigManager') -> 'None':
+    def __init__(self, cfg: 'ConfigManager', safe_mode: 'bool' = False, persona_override: 'str' = "") -> 'None':
         self.cfg = cfg
+        self._cli_safe_mode = bool(safe_mode)
+        self._cli_persona_override = str(persona_override or "").strip()
         self.ui = cfg.data["ui_text"]
         self.record_store = OffWorkRecordStore()
         self.hwnd: 'int' = 0
         self.running = True
         self.hidden_for_fullscreen = False
         self._tk_root: 'Any' = None
+        self._hicon: 'int' = 0
+        self._hicon_sm: 'int' = 0
+        self._lbutton_down: 'bool' = False
+        self._last_blitted_alpha: 'int' = -1
+        self._life_save_timer: 'float' = 60.0
 
         self._init_fonts()
         self._font_cache: 'dict[tuple[str, int], Any]' = {}
@@ -2517,6 +2602,7 @@ class OffWorkCatLayeredApp:
         }
         self._persona_revision = 0
         self._persona_check_timer = 2.0
+        self._seed_bundled_custom()
         self._migrate_legacy_config()
         self.persona_rt = self._load_persona_runtime()
         self.partner_rt = self._load_partner_runtime()
@@ -2697,9 +2783,37 @@ class OffWorkCatLayeredApp:
         if changed:
             self.cfg.save()
 
+    def _seed_bundled_custom(self) -> 'None':
+        """Seed bundled sample personas into BASE_DIR/custom on frozen builds without overwriting."""
+        if BUNDLE_DIR == BASE_DIR:
+            return
+        src_root = BUNDLE_DIR / "custom" / "personas"
+        if not src_root.is_dir():
+            return
+        dst_root = BASE_DIR / "custom" / "personas"
+        try:
+            for fp in src_root.rglob("*"):
+                if not fp.is_file() or fp.name == "last_error.json" or ".bak" in fp.name:
+                    continue
+                target = dst_root / fp.relative_to(src_root)
+                if not target.exists():
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(str(fp), str(target))
+        except OSError:
+            pass
+
     def _load_persona_runtime(self, persona_id: 'str | None' = None):
         custom = self.cfg.data.get("customization") or {}
-        pid = "default" if not custom.get("enabled", True) else (persona_id if persona_id is not None else str(custom.get("active_persona", "default")))
+        enabled = bool(custom.get("enabled", True)) and not getattr(self, "_cli_safe_mode", False)
+        cli_pid = getattr(self, "_cli_persona_override", "")
+        if not enabled:
+            pid = "default"
+        elif persona_id is not None:
+            pid = persona_id
+        elif cli_pid:
+            pid = cli_pid
+        else:
+            pid = str(custom.get("active_persona", "default"))
         try:
             return cat_custom.load_persona_runtime(
                 BASE_DIR, pid, self._default_buckets, PROMPT_KEYS,
@@ -2716,7 +2830,7 @@ class OffWorkCatLayeredApp:
             )
 
     def _load_partner_runtime(self):
-        if not (self.cfg.data.get("customization") or {}).get("enabled", True):
+        if getattr(self, "_cli_safe_mode", False) or not (self.cfg.data.get("customization") or {}).get("enabled", True):
             return None
         partner_cfg = (self.persona_rt.persona.get("partner") or {}) if self.persona_rt else {}
         pid = str(partner_cfg.get("persona_id") or "default-partner")
@@ -3105,6 +3219,7 @@ class OffWorkCatLayeredApp:
         if added > 0:
             daily[kind] = int(daily.get(kind, 0)) + 1
             self._last_aff_ts[kind] = now_ts
+            self.cfg.save()
         return added
 
     def _create_window(self) -> 'None':
@@ -3138,6 +3253,19 @@ class OffWorkCatLayeredApp:
             int(self.win_x), int(self.win_y), self.WIN_W, self.WIN_H,
             None, None, hinst, None,
         )
+        if not self.hwnd:
+            raise RuntimeError("CreateWindowExW failed to create layered pet window")
+        # Clamp back onto primary monitor if saved coords belong to a disconnected display
+        if not user32.MonitorFromWindow(self.hwnd, 0):
+            wa_l, wa_t, wa_r, wa_b = WindowTracker.get_work_area()
+            self.win_x = self.target_win_x = float(max(wa_l + 8, wa_r - self.WIN_W - 24))
+            self.win_y = self.target_win_y = float(max(wa_t + 8, wa_b - self.WIN_H - 12))
+            self.cfg.data["window_x"] = int(self.win_x)
+            self.cfg.data["window_y"] = int(self.win_y)
+            user32.SetWindowPos(
+                self.hwnd, 0, int(self.win_x), int(self.win_y), 0, 0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            )
         fps = max(10, min(30, int(self.cfg.data.get("fps", 30))))
         self._current_timer_ms = max(30, int(1000 / fps))
         user32.SetTimer(self.hwnd, 1, self._current_timer_ms, None)
@@ -3159,12 +3287,13 @@ class OffWorkCatLayeredApp:
             self._dib_screen_dc = 0
         self._dib_size = (0, 0)
 
-    def _ensure_dib_buffer(self, w: 'int', h: 'int') -> 'None':
-        if self._dib_mem_dc and self._dib_bmp and self._dib_size == (w, h):
-            return
+    def _ensure_dib_buffer(self, w: 'int', h: 'int') -> 'bool':
+        if self._dib_mem_dc and self._dib_bmp and self._dib_bits_ptr.value and self._dib_size == (w, h):
+            return True
         self._release_dib_buffer()
-        self._dib_screen_dc = user32.GetDC(0)
-        self._dib_mem_dc = gdi32.CreateCompatibleDC(self._dib_screen_dc)
+        self._dib_mem_dc = gdi32.CreateCompatibleDC(None)
+        if not self._dib_mem_dc:
+            return False
         bmi = BITMAPINFO()
         bmi.bmiHeader.biSize = ctypes.sizeof(BITMAPINFOHEADER)
         bmi.bmiHeader.biWidth = w
@@ -3176,8 +3305,12 @@ class OffWorkCatLayeredApp:
         self._dib_bmp = gdi32.CreateDIBSection(
             self._dib_mem_dc, ctypes.byref(bmi), DIB_RGB_COLORS, ctypes.byref(self._dib_bits_ptr), None, 0,
         )
+        if not self._dib_bmp or not self._dib_bits_ptr.value:
+            self._release_dib_buffer()
+            return False
         self._dib_old_bmp = gdi32.SelectObject(self._dib_mem_dc, self._dib_bmp)
         self._dib_size = (w, h)
+        return True
 
     def _update_timer_cadence(self) -> 'None':
         if not self.hwnd:
@@ -3220,19 +3353,28 @@ class OffWorkCatLayeredApp:
                 user32.SetTimer(self.hwnd, 1, target_ms, None)
 
     def _push_rgba_to_window(self, rgba_img: 'Image.Image') -> 'None':
+        if not self.hwnd:
+            return
         w, h = rgba_img.size
         pos = (int(self.win_x), int(self.win_y))
+        alpha_byte = max(128, min(255, int(float(self.cfg.data.get("opacity", 0.96)) * 255)))
         r, g, b, a = rgba_img.convert("RGBa").split()
         bgra_bytes = Image.merge("RGBA", (b, g, r, a)).tobytes()
-        # Skip redundant DWM compositing when neither pixels nor window position changed
-        if bgra_bytes == self._last_blitted_bytes and pos == self._last_blitted_pos:
+        # Skip redundant DWM compositing when pixels, position, and opacity are unchanged
+        if (
+            bgra_bytes == self._last_blitted_bytes
+            and pos == self._last_blitted_pos
+            and alpha_byte == getattr(self, "_last_blitted_alpha", -1)
+        ):
+            return
+        if not self._ensure_dib_buffer(w, h):
             return
         self._last_blitted_bytes = bgra_bytes
         self._last_blitted_pos = pos
-        self._ensure_dib_buffer(w, h)
+        self._last_blitted_alpha = alpha_byte
         ctypes.memmove(self._dib_bits_ptr, bgra_bytes, len(bgra_bytes))
 
-        blend = BLENDFUNCTION(AC_SRC_OVER, 0, max(128, min(255, int(float(self.cfg.data.get("opacity", 0.96)) * 255))), AC_SRC_ALPHA)
+        blend = BLENDFUNCTION(AC_SRC_OVER, 0, alpha_byte, AC_SRC_ALPHA)
         pt_dst = POINT(pos[0], pos[1])
         pt_src = POINT(0, 0)
         sz = SIZE(w, h)
@@ -3465,11 +3607,12 @@ class OffWorkCatLayeredApp:
 
         if self.cfg.data.get("hide_in_fullscreen", True):
             should_hide = bool(fg and fg.is_fullscreen)
-            if should_hide and not self.hidden_for_fullscreen:
-                self._set_window_visible(False)
-                self.hidden_for_fullscreen = True
+            if should_hide:
+                if not self.hidden_for_fullscreen:
+                    self._set_window_visible(False)
+                    self.hidden_for_fullscreen = True
                 return
-            if not should_hide and self.hidden_for_fullscreen:
+            if self.hidden_for_fullscreen:
                 self._set_window_visible(True)
                 self.hidden_for_fullscreen = False
                 self._ensure_topmost()
@@ -3482,10 +3625,11 @@ class OffWorkCatLayeredApp:
             return
 
         if fg and not fg.is_fullscreen:
-            _, wa_t, wa_r, _ = fg.work_area
+            wa_l, wa_t, wa_r, _ = fg.work_area
             self.docked_now = True
             offset_r = int(self.cfg.data.get("dock_offset_right", 150))
-            desired_x = max(fg.left + 8, min(fg.right - self.WIN_W - offset_r, wa_r - self.WIN_W - 8))
+            raw_x = max(fg.left + 8, fg.right - self.WIN_W - offset_r)
+            desired_x = max(wa_l + 8, min(raw_x, wa_r - self.WIN_W - 8))
             desired_y = (fg.top - self.CAT_BASELINE_Y + 10) if fg.top >= wa_t + 65 else (wa_t - 78)
             if self.toy.mode in ("laser", "feather", "fish_catch"):
                 desired_y = max(wa_t, desired_y)
@@ -4495,6 +4639,7 @@ class OffWorkCatLayeredApp:
 
         self._update_window_docking(dt)
         if self.hidden_for_fullscreen:
+            self._update_timer_cadence()
             return
 
         mood_mode = self.cfg.data.get("mood_mode", "auto")
@@ -5171,6 +5316,22 @@ class OffWorkCatLayeredApp:
             user32.AppendMenuW(hbreed, MF_STRING, CMD_BREED_BASE + idx, lbl)
         user32.AppendMenuW(hmenu, MF_POPUP, hbreed, self.ui.get("breed_menu", "换猫猫"))
 
+        htheme = user32.CreatePopupMenu()
+        theme_labels = {"cream": "奶油拿铁", "dark": "星夜暗黑", "matcha": "青柠抹茶"}
+        cur_theme = str(self.cfg.data.get("theme", "cream"))
+        for idx, tkey in enumerate(THEME_KEYS):
+            lbl = ("✓ " if tkey == cur_theme else "") + theme_labels.get(tkey, tkey)
+            user32.AppendMenuW(htheme, MF_STRING, CMD_THEME_BASE + idx, lbl)
+        user32.AppendMenuW(hmenu, MF_POPUP, htheme, "切换主题")
+
+        hcard = user32.CreatePopupMenu()
+        card_labels = {"full": "完整翻页卡", "mini": "迷你胶囊", "hidden": "纯猫咪极简"}
+        cur_card = str(self.cfg.data.get("card_style", "hidden"))
+        for idx, ckey in enumerate(CARD_STYLE_KEYS):
+            lbl = ("✓ " if ckey == cur_card else "") + card_labels.get(ckey, ckey)
+            user32.AppendMenuW(hcard, MF_STRING, CMD_CARD_BASE + idx, lbl)
+        user32.AppendMenuW(hmenu, MF_POPUP, hcard, "卡片样式")
+
         hplay = user32.CreatePopupMenu()
         feed_b = self.poses.binding("feed")
         play_b = self.poses.binding("play")
@@ -5194,6 +5355,10 @@ class OffWorkCatLayeredApp:
             user32.AppendMenuW(hpartner_breed, MF_STRING, CMD_PARTNER_BREED_BASE + idx, lbl)
         user32.AppendMenuW(hplay, MF_POPUP, hpartner_breed, "小伙伴品种")
         user32.AppendMenuW(hplay, MF_STRING, CMD_TOGGLE_POMO, self._ui("pomo_stop" if (self.pomo_active or self.pomo_on_break) else "pomo_start"))
+        if self.pomo_active or self.pomo_on_break:
+            user32.AppendMenuW(hplay, MF_STRING, CMD_POMO_PAUSE, self._ui("pomo_resume" if self.pomo_paused else "pomo_pause"))
+        water_min = int(self.cfg.data.get("water_reminder_min", 45))
+        user32.AppendMenuW(hplay, MF_STRING, CMD_TOGGLE_WATER, self._ui("water_on" if water_min > 0 else "water_off", water_min=water_min or int(self.cfg.data.get("water_reminder_last_min", 45) or 45)))
         user32.AppendMenuW(hplay, MF_STRING, CMD_TOGGLE_DND, self._ui("dnd_on" if self._dnd else "dnd_off"))
         user32.AppendMenuW(hmenu, MF_POPUP, hplay, "互动与玩耍")
 
@@ -6284,18 +6449,48 @@ class OffWorkCatLayeredApp:
             self._toggle_card_visibility()
             self._render_frame()
             return 0
+        if msg == WM_ENDSESSION:
+            if wparam:
+                self._save_all_state()
+            return 0
         if msg == WM_DESTROY:
             user32.KillTimer(hwnd, 1)
             self._release_dib_buffer()
-            self.life.save()
+            self._save_all_state()
+            self.hwnd = 0
+            if getattr(self, "_tk_root", None) is not None:
+                try:
+                    self._tk_root.destroy()
+                except Exception:
+                    pass
+                self._tk_root = None
             user32.PostQuitMessage(0)
             self.running = False
             return 0
         return user32.DefWindowProcW(hwnd, msg, wparam, lparam)
 
+    def _save_all_state(self) -> 'None':
+        try:
+            self._sync_unclocked_heartbeat()
+        except Exception:
+            pass
+        try:
+            self.cfg.data["pet_state"] = self.pet_state.to_dict()
+            self.cfg.save()
+        except Exception:
+            pass
+        try:
+            self.life.save()
+        except Exception:
+            pass
+        try:
+            self.record_store.save()
+        except Exception:
+            pass
+
     def run(self) -> 'None':
         msg = wintypes.MSG()
-        while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) != 0:
+        while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
             user32.TranslateMessage(ctypes.byref(msg))
             user32.DispatchMessageW(ctypes.byref(msg))
 
@@ -6577,8 +6772,53 @@ def run_self_tests() -> 'None':
     assert len(set(picks[:20])) == 20, f"Expected 20 unique click phrases, got {len(set(picks[:20]))}"
     assert picks[20] != picks[19], "Boundary repeat detected across shuffle-bag reset"
 
+    # Batch 1 regression checks: atomic/corrupt-safe stores, spring stability, ticket rollover
+    with tempfile.TemporaryDirectory() as reg_tmp:
+        reg_dir = Path(reg_tmp)
+        # 1. ConfigManager tolerates UTF-8 BOM and malformed schedule/version types
+        bad_cfg_p = reg_dir / "cfg.json"
+        bad_cfg_p.write_text(
+            '\ufeff{"config_version": "bad", "schedule": {"lunch_window": [1130, 1330]}, "quiet": {"dnd_windows": [[null, "13:00"]]}}',
+            encoding="utf-8",
+        )
+        cm = ConfigManager(bad_cfg_p)
+        assert cm.data["schedule"]["lunch_window"] == ["11:30", "13:30"]
+        assert cm.data["quiet"]["dnd_windows"] == []
+
+        # 2. OffWorkRecordStore backs up corrupt JSON and preserves BOM JSON
+        rec_p = reg_dir / "rec.json"
+        rec_p.write_text("{corrupt", encoding="utf-8")
+        rs_bad = OffWorkRecordStore(rec_p)
+        assert rs_bad.records == {}
+        assert list(reg_dir.glob("rec.json.bak_corrupt_*")), "Corrupt records backup missing"
+        rec_p.write_text('\ufeff{"version": 1, "records": {"2026-12-07": {"date": "2026-12-07", "status": "on_time"}}}', encoding="utf-8")
+        rs_bom = OffWorkRecordStore(rec_p)
+        assert "2026-12-07" in rs_bom.records
+
+        # 3. CatLifeStore preserves unused milestone expedition tickets across midnight & backs up corrupt JSON
+        life_p = reg_dir / "life.json"
+        life_p.write_text("{corrupt", encoding="utf-8")
+        ls_bad = cat_life.CatLifeStore(life_p)
+        assert list(reg_dir.glob("life.json.bak_corrupt_*")), "Corrupt life backup missing"
+        ls_bad.data["daily"]["date"] = "2026-12-01"
+        ls_bad.data["daily"]["free_expedition"] = 3
+        ls_bad.touch_today("2026-12-02")
+        assert ls_bad.data["daily"]["free_expedition"] == 3, f"Milestone tickets wiped: {ls_bad.data['daily']['free_expedition']}"
+        ls_bad.data["daily"]["free_expedition"] = 0
+        ls_bad.touch_today("2026-12-03")
+        assert ls_bad.data["daily"]["free_expedition"] == 1
+
+    # 4. Spring physics stability at 6 fps (dt=0.1) over 60 steps
+    sp_actor = PetActor("cat_main", 180.0, 208.0, dummy.poses, None, 1.0, sprite_dir=ASSETS_DIR / "breeds" / "cow")
+    sp_actor.squish_vel = 3.2
+    for _ in range(60):
+        sp_actor.update(0.1, "sit")
+    assert abs(sp_actor.squish) < 0.02 and abs(sp_actor.squish_vel) < 0.05, (
+        f"Spring diverged at dt=0.1: squish={sp_actor.squish}, vel={sp_actor.squish_vel}"
+    )
+
     assert set(THEMES.keys()) == set(THEME_KEYS)
-    print("All self-tests passed (fonts/glyphs, zero-overlap, edge-bounds, toy exits, 20-cycle phrases, 3x3 render).")
+    print("All self-tests passed (fonts/glyphs, zero-overlap, edge-bounds, toy exits, 20-cycle phrases, 3x3 render, batch1-regressions).")
 
 
 def main() -> 'int':
@@ -6592,6 +6832,9 @@ def main() -> 'int':
     try:
         if args.test:
             run_self_tests()
+        elif not IS_WINDOWS:
+            print("offwork_cat.py GUI requires Windows. On macOS, run: python3 macos/offwork_cat_mac.py")
+            rc = 1
         else:
             cfg = ConfigManager()
             if args.safe:

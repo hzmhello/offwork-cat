@@ -18,7 +18,7 @@ import subprocess
 import sys
 import traceback
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 APP_NAME = "OffWorkCat"
 DISPLAY_NAME = "灵魂喵伴"
 BUNDLE_ID = "com.hzmhello.offworkcat"
@@ -60,8 +60,8 @@ def _collect_data_args() -> list[str]:
         rel_dir = fp.parent.relative_to(ROOT).as_posix()
         args.extend(["--add-data", f"{fp}{os.pathsep}{rel_dir}"])
     if CUSTOM_DIR.is_dir():
-        for fp in sorted(CUSTOM_DIR.rglob("*")):
-            if not fp.is_file():
+        for fp in sorted((CUSTOM_DIR / "personas").rglob("*")) if (CUSTOM_DIR / "personas").is_dir() else []:
+            if not fp.is_file() or fp.name == "last_error.json" or ".bak" in fp.name:
                 continue
             rel_dir = fp.parent.relative_to(ROOT).as_posix()
             args.extend(["--add-data", f"{fp}{os.pathsep}{rel_dir}"])

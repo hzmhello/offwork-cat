@@ -5,15 +5,26 @@ from pathlib import Path
 block_cipher = None
 
 # Exclude local backup folder from bundled assets while keeping it safely on disk.
+spec_root = Path(SPECPATH)
 asset_datas = []
-assets_root = Path('assets')
+assets_root = spec_root / 'assets'
 for fp in sorted(assets_root.rglob('*')):
     if not fp.is_file():
         continue
     if any(part.startswith('_backup_') for part in fp.parts):
         continue
-    rel_parent = fp.parent.as_posix()
+    rel_parent = fp.parent.relative_to(spec_root).as_posix()
     asset_datas.append((str(fp), rel_parent))
+if not asset_datas:
+    raise RuntimeError(f"No asset files found under {assets_root}")
+
+custom_root = spec_root / 'custom' / 'personas'
+if custom_root.is_dir():
+    for fp in sorted(custom_root.rglob('*')):
+        if not fp.is_file() or fp.name == 'last_error.json' or '.bak' in fp.name:
+            continue
+        rel_parent = fp.parent.relative_to(spec_root).as_posix()
+        asset_datas.append((str(fp), rel_parent))
 
 
 a = Analysis(
@@ -53,5 +64,5 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon='assets/app_icon.ico',
+    icon=str(spec_root / 'assets' / 'app_icon.ico'),
 )

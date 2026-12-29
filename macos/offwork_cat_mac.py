@@ -152,7 +152,9 @@ def pil_to_nsimage(rgba_img: Image.Image) -> Any:
     if rgba_img.mode != "RGBA":
         rgba_img = rgba_img.convert("RGBA")
     w, h = rgba_img.size
-    raw = rgba_img.tobytes()
+    # AppKit NSBitmapImageRep defaults to premultiplied alpha (bitmapFormat=0);
+    # premultiply via Pillow "RGBa" to prevent bright halos on translucent edges.
+    raw_premul = rgba_img.convert("RGBa").tobytes()
 
     # Fast path: allocate owned bitmap plane inside NSBitmapImageRep and copy bytes
     try:
@@ -161,7 +163,7 @@ def pil_to_nsimage(rgba_img: Image.Image) -> Any:
         )
         if rep is not None:
             buf = rep.bitmapData()
-            buf[:len(raw)] = raw
+            buf[:len(raw_premul)] = raw_premul
             img = AppKit.NSImage.alloc().initWithSize_(Foundation.NSMakeSize(w, h))
             img.addRepresentation_(rep)
             return img
@@ -290,6 +292,7 @@ if HAS_APPKIT:
             self._app = app
             self._ns_image = None
             self._tracking_area = None
+            self._left_pressed = False
             self.setWantsLayer_(True)
             return self
 
@@ -325,11 +328,15 @@ if HAS_APPKIT:
             AppKit.NSColor.clearColor().set()
             AppKit.NSRectFill(rect)
             if self._ns_image is not None:
-                self._ns_image.drawInRect_fromRect_operation_fraction_(
+                # View is flipped (top-left origin); pass respectFlipped=True so
+                # the cat and countdown card render right-side-up.
+                self._ns_image.drawInRect_fromRect_operation_fraction_respectFlipped_hints_(
                     self.bounds(),
                     Foundation.NSZeroRect,
                     AppKit.NSCompositingOperationSourceOver,
                     1.0,
+                    True,
+                    None,
                 )
 
         def _event_local_xy(self, event: Any) -> tuple[int, int]:
@@ -342,23 +349,34 @@ if HAS_APPKIT:
             return int(round(x)), int(round(y))
 
         def mouseDown_(self, event: Any) -> None:
+            if self._app._dialog_open:
+                return
             if event.modifierFlags() & AppKit.NSEventModifierFlagControl:
+                self._left_pressed = False
                 self.rightMouseUp_(event)
                 return
+            self._left_pressed = True
             self._app._on_mac_mouse_down(*self._event_local_xy(event), *self._event_screen_tl(event))
 
         def mouseDragged_(self, event: Any) -> None:
+            if not self._left_pressed or self._app._dialog_open:
+                return
             self._app._on_mac_mouse_drag(*self._event_screen_tl(event))
 
         def mouseUp_(self, event: Any) -> None:
-            if event.modifierFlags() & AppKit.NSEventModifierFlagControl:
+            if not self._left_pressed:
                 return
+            self._left_pressed = False
             self._app._on_mac_mouse_up(*self._event_local_xy(event))
 
         def rightMouseUp_(self, event: Any) -> None:
+            if self._app._dialog_open:
+                return
             self._app._on_mac_right_click(event)
 
         def otherMouseUp_(self, event: Any) -> None:
+            if self._app._dialog_open:
+                return
             if int(event.buttonNumber()) == 2:
                 self._app._toggle_card_visibility()
                 self._app._render_frame()
@@ -389,7 +407,30 @@ class MacOffWorkCatApp(oc.OffWorkCatLayeredApp):
         self._dock_supported = HAS_QUARTZ
         # Route idle detection through Quartz on macOS
         oc.get_idle_seconds = get_mac_idle_seconds
+        self._seed_bundled_custom()
         super().__init__(cfg)
+
+    @staticmethod
+    def _seed_bundled_custom() -> None:
+        """Seed bundled template personas into writable BASE_DIR/custom on frozen macOS."""
+        if not getattr(sys, "frozen", False):
+            return
+        src_root = oc.BUNDLE_DIR / "custom"
+        dst_root = oc.BASE_DIR / "custom"
+        if not src_root.is_dir() or src_root.resolve() == dst_root.resolve():
+            return
+        for fp in src_root.rglob("*"):
+            if not fp.is_file():
+                continue
+            rel = fp.relative_to(src_root)
+            target = dst_root / rel
+            if target.exists():
+                continue
+            try:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(fp.read_bytes())
+            except OSError:
+                pass
 
     def _create_window(self) -> None:
         if not HAS_APPKIT:
@@ -670,12 +711,14 @@ class MacOffWorkCatApp(oc.OffWorkCatLayeredApp):
             keep_docked = False
             if self.last_fg is not None and not self.last_fg.is_fullscreen:
                 wa_t = self.last_fg.work_area[1]
+                horiz_ok = (self.last_fg.left - self.WIN_W // 2) <= self.win_x <= (self.last_fg.right - self.WIN_W // 2)
                 near_nonmax = abs(baseline_y - self.last_fg.top) <= 65
-                near_max = self.last_fg.top < wa_t + 65 and abs(baseline_y - wa_t) <= 90
-                keep_docked = near_nonmax or near_max
+                near_max = self.last_fg.top < wa_t + 65 and (abs(baseline_y - wa_t) <= 90 or abs(self.win_y - (wa_t + 6)) <= 90)
+                keep_docked = horiz_ok and (near_nonmax or near_max)
             if keep_docked and self.last_fg is not None:
                 self.cfg.data["dock_to_window"] = True
-                self.cfg.data["dock_offset_right"] = max(8, int(self.last_fg.right - self.WIN_W - self.win_x))
+                max_off = max(8, int(self.last_fg.right - self.last_fg.left - self.WIN_W))
+                self.cfg.data["dock_offset_right"] = max(8, min(max_off, int(self.last_fg.right - self.WIN_W - self.win_x)))
             else:
                 self.cfg.data["dock_to_window"] = False
                 self._show_bubble(
@@ -815,9 +858,22 @@ class MacOffWorkCatApp(oc.OffWorkCatLayeredApp):
             self.cfg.data["card_style"] = style
             if style != "hidden":
                 self.cfg.data["last_visible_card_style"] = style
+            self.temp_card_timer = 0.0
             self._pill_cache_key = None
             self.cfg.save()
             self._render_frame()
+            return
+        if cmd == oc.CMD_UNDO_CLOCK_OUT:
+            if self._dialog_open:
+                return
+            resp = self._run_alert(
+                str(self.ui.get("undo_clock_out", "撤销今日打卡")),
+                "确认撤销今日打卡记录吗？备注也会一起删除。",
+                ("确认撤销", "取消"),
+            )
+            if resp == AppKit.NSAlertFirstButtonReturn:
+                self._undo_clock_out_action()
+                self._render_frame()
             return
         if cmd == CMD_MAC_CHECKIN:
             ok, reward, fortune = self.life.daily_checkin()
@@ -845,6 +901,8 @@ class MacOffWorkCatApp(oc.OffWorkCatLayeredApp):
     # ------------------------------------------------------------------
 
     def _run_alert(self, title: str, message: str, buttons: tuple[str, ...] = ("好",), accessory: Any = None) -> int:
+        if self._dialog_open:
+            return int(AppKit.NSAlertSecondButtonReturn)
         self._dialog_open = True
         try:
             self._ns_app.activateIgnoringOtherApps_(True)
@@ -861,6 +919,8 @@ class MacOffWorkCatApp(oc.OffWorkCatLayeredApp):
             self._ensure_topmost()
 
     def _open_records_dialog(self) -> None:
+        if self._dialog_open:
+            return
         summary = self.record_store.summarize()
         rows = self.record_store.list_records()[:14]
         lines = [
@@ -879,10 +939,15 @@ class MacOffWorkCatApp(oc.OffWorkCatLayeredApp):
         resp = self._run_alert("加班与打卡记录", "\n".join(lines), ("关闭", "导出 CSV 到桌面"))
         if resp == AppKit.NSAlertSecondButtonReturn:
             out_path = Path.home() / "Desktop" / f"offwork_records_{datetime.now().strftime('%Y%m%d')}.csv"
-            count = self.record_store.export_csv(out_path)
-            self._show_bubble(f"已导出 {count} 条记录到桌面 CSV", 3.2, force=True, priority=78)
+            try:
+                count = self.record_store.export_csv(out_path)
+                self._show_bubble(f"已导出 {count} 条记录到桌面 CSV", 3.2, force=True, priority=78)
+            except OSError as exc:
+                self._run_alert("导出失败", f"无法写入桌面文件（请检查 macOS 桌面目录权限）：\n{exc}", ("好",))
 
     def _open_cat_house_dialog(self) -> None:
+        if self._dialog_open:
+            return
         st = self.life.data
         days = self.life.companion_days()
         affection = int(self.cfg.data.get("affection", 0))
@@ -905,8 +970,12 @@ class MacOffWorkCatApp(oc.OffWorkCatLayeredApp):
             self._dispatch_menu_cmd(CMD_MAC_CHECKIN)
         elif resp == AppKit.NSAlertThirdButtonReturn:
             self._expedition_action()
+            self._check_badges()
+            self._render_frame()
 
     def _open_customize_dialog(self) -> None:
+        if self._dialog_open:
+            return
         custom_dir = oc.BASE_DIR / "custom" / "personas"
         custom_dir.mkdir(parents=True, exist_ok=True)
         pid = str((self.cfg.data.get("customization") or {}).get("active_persona", "default"))
@@ -923,10 +992,12 @@ class MacOffWorkCatApp(oc.OffWorkCatLayeredApp):
             url = Foundation.NSURL.fileURLWithPath_(str(custom_dir))
             AppKit.NSWorkspace.sharedWorkspace().openURL_(url)
         elif resp == AppKit.NSAlertThirdButtonReturn:
-            self._reload_persona()
-            self._show_bubble("已重新加载人格与台词包~", 2.6, force=True, priority=76)
+            self._reload_persona(show_notice=True)
+            self._render_frame()
 
     def _open_settings_dialog(self) -> None:
+        if self._dialog_open:
+            return
         view = AppKit.NSView.alloc().initWithFrame_(Foundation.NSMakeRect(0, 0, 320, 152))
 
         def _row(label: str, y: float, value: str) -> Any:
@@ -969,8 +1040,9 @@ class MacOffWorkCatApp(oc.OffWorkCatLayeredApp):
         self.cfg.data["opacity"] = op
         self._pill_cache_key = None
         self.cfg.save()
-        self._render_frame()
+        self._update_countdown()
         self._show_bubble("设置已保存~", 2.0, force=True, priority=75)
+        self._render_frame()
 
     def run(self) -> None:
         if self._smoke_gui_sec > 0.0:
@@ -1022,12 +1094,19 @@ def run_mac_self_tests() -> None:
             loaded = plistlib.loads(plist_path.read_bytes())
             assert loaded["Label"] == oc.MAC_LAUNCH_AGENT_LABEL and loaded["RunAtLoad"] is True
 
-        # 4. Verify AppKit NSImage conversion & Quartz idle probe
+        # 4. Verify AppKit NSImage premultiplied conversion & Quartz idle probe
         if HAS_APPKIT:
-            test_im = Image.new("RGBA", (64, 64), (255, 160, 120, 200))
+            test_im = Image.new("RGBA", (64, 64), (200, 100, 50, 128))
             ns_im = pil_to_nsimage(test_im)
             assert ns_im is not None and int(ns_im.size().width) == 64 and int(ns_im.size().height) == 64
-            print("[macOS test] AppKit NSImage conversion OK")
+            reps = ns_im.representations()
+            assert reps and len(reps) >= 1
+            rep0 = reps[0]
+            if hasattr(rep0, "bitmapData"):
+                px = bytes(rep0.bitmapData()[:4])
+                # Premultiplied alpha: R should be ~100 (<=128), NOT straight 200
+                assert px[0] <= 128 and px[3] == 128, f"Expected premultiplied RGBA pixel, got {list(px)}"
+            print("[macOS test] AppKit NSImage premultiplied conversion OK")
         if HAS_QUARTZ:
             idle = get_mac_idle_seconds()
             assert math.isfinite(idle) and idle >= 0.0

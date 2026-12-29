@@ -307,21 +307,47 @@ class CatLifeStore:
             "hover_bar_enabled": True,
         }
 
+    @staticmethod
+    def _safe_int(val: 'Any', default: 'int' = 0, lo: 'int' = 0) -> 'int':
+        if isinstance(val, bool):
+            return max(lo, int(default))
+        try:
+            num = float(val)
+            if math.isnan(num) or math.isinf(num):
+                return max(lo, int(default))
+            return max(lo, int(num))
+        except (TypeError, ValueError):
+            return max(lo, int(default))
+
+    def _backup_corrupt(self, raw_text: 'str') -> 'None':
+        try:
+            stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            backup = self.path.with_name(self.path.name + ".bak_corrupt_" + stamp)
+            backup.write_text(raw_text, encoding="utf-8")
+        except OSError:
+            pass
+
     def _load(self) -> 'None':
         if not self.path.exists():
             return
         try:
-            raw = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            raw_text = self.path.read_text(encoding="utf-8-sig")
+        except OSError:
+            return
+        try:
+            raw = json.loads(raw_text)
+        except ValueError:
+            self._backup_corrupt(raw_text)
             return
         if not isinstance(raw, dict):
+            self._backup_corrupt(raw_text)
             return
         base = self._default_data()
-        base["coins"] = max(0, int(raw.get("coins", base["coins"]) or 0))
+        base["coins"] = self._safe_int(raw.get("coins"), base["coins"])
         inv = raw.get("inventory")
         if isinstance(inv, dict):
             for sk in SNACK_CATALOG:
-                base["inventory"][sk] = max(0, int(inv.get(sk, base["inventory"][sk]) or 0))
+                base["inventory"][sk] = self._safe_int(inv.get(sk), base["inventory"][sk])
         owned = raw.get("owned_accessories")
         if isinstance(owned, list):
             clean = [str(x) for x in owned if str(x) in ACCESSORY_CATALOG]
@@ -356,15 +382,25 @@ class CatLifeStore:
             base["unlocked_badges"] = [str(x) for x in ub if str(x) in valid_b]
         cm = raw.get("claimed_milestones")
         if isinstance(cm, list):
-            base["claimed_milestones"] = sorted(set(int(x) for x in cm if isinstance(x, (int, float)) or str(x).isdigit()))
+            clean_cm: 'list[int]' = []
+            for x in cm:
+                if isinstance(x, bool):
+                    continue
+                try:
+                    fx = float(x)
+                    if not (math.isnan(fx) or math.isinf(fx)) and fx > 0:
+                        clean_cm.append(int(fx))
+                except (TypeError, ValueError):
+                    pass
+            base["claimed_milestones"] = sorted(set(clean_cm))
         base["checkin_date"] = str(raw.get("checkin_date", "") or "")
         base["today_fortune"] = str(raw.get("today_fortune", "") or "")
-        base["best_fish_combo"] = max(0, int(raw.get("best_fish_combo", 0) or 0))
-        base["feather_hits_total"] = max(0, int(raw.get("feather_hits_total", 0) or 0))
-        base["pomo_total_done"] = max(0, int(raw.get("pomo_total_done", 0) or 0))
-        base["punctual_days"] = max(0, int(raw.get("punctual_days", 0) or 0))
-        base["purr_bursts"] = max(0, int(raw.get("purr_bursts", 0) or 0))
-        base["quiz_answered"] = max(0, int(raw.get("quiz_answered", 0) or 0))
+        base["best_fish_combo"] = self._safe_int(raw.get("best_fish_combo"), 0)
+        base["feather_hits_total"] = self._safe_int(raw.get("feather_hits_total"), 0)
+        base["pomo_total_done"] = self._safe_int(raw.get("pomo_total_done"), 0)
+        base["punctual_days"] = self._safe_int(raw.get("punctual_days"), 0)
+        base["purr_bursts"] = self._safe_int(raw.get("purr_bursts"), 0)
+        base["quiz_answered"] = self._safe_int(raw.get("quiz_answered"), 0)
         tr = raw.get("treasures")
         valid_tr = {t["id"] for t in TREASURE_CATALOG}
         if isinstance(tr, list):
@@ -384,17 +420,17 @@ class CatLifeStore:
             if isinstance(prog, dict):
                 for q in DAILY_QUEST_DEFS:
                     qid = q["id"]
-                    base["daily"]["progress"][qid] = max(0, int(prog.get(qid, 0) or 0))
+                    base["daily"]["progress"][qid] = self._safe_int(prog.get(qid), 0)
             if isinstance(dy.get("claimed"), list):
                 base["daily"]["claimed"] = [str(x) for x in dy["claimed"]]
             base["daily"]["all_bonus_claimed"] = bool(dy.get("all_bonus_claimed", False))
-            base["daily"]["free_expedition"] = max(0, int(dy.get("free_expedition", 1) or 0))
-            base["daily"]["laser_coins"] = max(0, int(dy.get("laser_coins", 0) or 0))
+            base["daily"]["free_expedition"] = self._safe_int(dy.get("free_expedition"), 1)
+            base["daily"]["laser_coins"] = self._safe_int(dy.get("laser_coins"), 0)
         traits = raw.get("traits")
         if isinstance(traits, dict):
             for tk in TRAIT_LABELS:
-                base["traits"][tk] = max(0, int(traits.get(tk, 0) or 0))
-        base["best_fish_score"] = max(0, int(raw.get("best_fish_score", 0) or 0))
+                base["traits"][tk] = self._safe_int(traits.get(tk), 0)
+        base["best_fish_score"] = self._safe_int(raw.get("best_fish_score"), 0)
         diary = raw.get("diary")
         if isinstance(diary, list):
             base["diary"] = [str(x) for x in diary if isinstance(x, str)][-self.MAX_DIARY:]
@@ -404,6 +440,7 @@ class CatLifeStore:
     def save(self) -> 'bool':
         tmp = self.path.with_name(self.path.name + ".tmp")
         try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
             tmp.write_text(json.dumps(self.data, ensure_ascii=False, indent=2), encoding="utf-8")
             os.replace(str(tmp), str(self.path))
             return True
@@ -423,11 +460,13 @@ class CatLifeStore:
             self.add_diary("今天也和小猫见面啦，新的一天一起加油")
         daily = self.data["daily"]
         if daily.get("date") != today:
+            prev_free = self._safe_int(daily.get("free_expedition"), 0)
             daily["date"] = today
             daily["progress"] = {"pet_3": 0, "feed_1": 0, "focus_or_play": 0}
             daily["claimed"] = []
             daily["all_bonus_claimed"] = False
-            daily["free_expedition"] = 1
+            # Preserve unspent milestone/all-quest bonus tickets across midnight
+            daily["free_expedition"] = max(1, prev_free)
             daily["laser_coins"] = 0
 
     def add_diary(self, text: 'str') -> 'None':
