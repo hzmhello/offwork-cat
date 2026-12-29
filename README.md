@@ -10,9 +10,24 @@
 
 ![Platform](https://img.shields.io/badge/Platform-Windows-0078D6?style=flat-square&logo=windows&logoColor=white)
 ![Python](https://img.shields.io/badge/Python-3.6.5%2B-3776AB?style=flat-square&logo=python&logoColor=white)
+![Release](https://img.shields.io/badge/Release-v1.0.0-orange?style=flat-square)
 ![Dependency](https://img.shields.io/badge/Pillow-%3E%3D8.2.0-8CA1AF?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)
 
+<br />
+
+[下载 Windows 免安装版 v1.0.0](https://github.com/hzmhello/offwork-cat/releases/tag/v1.0.0) · [功能亮点](#核心功能亮点) · [快速开始](#快速开始)
+
+</div>
+
+---
+
+## 实际桌面效果
+
+<div align="center">
+  <img src="docs/screenshot.png" alt="灵魂喵伴实际桌面运行截图（奶油主题 + 完整倒计时卡片）" width="240" />
+  <br />
+  <sub>奶油主题（<code>cream</code>）+ 完整倒计时卡片（<code>full</code>）：透明无白边贴合桌面壁纸，实时显示距下班时间、亲密度等级与时段关怀语录。</sub>
 </div>
 
 ---
@@ -92,12 +107,20 @@
 
 ## 快速开始
 
-### 环境要求
+### 方式一：直接下载 EXE（免安装 Python，推荐）
+
+前往 [Releases v1.0.0](https://github.com/hzmhello/offwork-cat/releases/tag/v1.0.0) 下载 `OffWorkCat-v1.0.0-win-x64.exe`（Windows 64 位），放到任意可写文件夹后双击即可运行。
+
+> 首次运行会在 exe 同目录自动生成 `offwork_cat_config.json`、`offwork_cat_life.json`、`offwork_cat_records.json` 保存你的设置与存档。如 Windows SmartScreen 弹出提示，点击「更多信息 → 仍要运行」即可。
+
+### 方式二：从源码运行
+
+#### 环境要求
 - **操作系统**：Windows（依赖 Win32 API、`ctypes`、`winreg` 与 `tkinter` 对话框）
 - **Python**：`3.6.5` 及以上（已在 `Python 3.10.10` 下完成验证）
 - **依赖包**：`Pillow>=8.2.0`
 
-### 安装与运行
+#### 安装与运行
 
 ```powershell
 # 1. 克隆仓库（或下载 ZIP 解压）
@@ -111,7 +134,7 @@ python -m pip install -r requirements.txt
 python offwork_cat.py
 ```
 
-### 可选启动参数
+#### 可选启动参数
 
 ```powershell
 # 运行内置自检（字体/字形、零重叠、边界、玩具退出、20 句洗牌袋、3x3 主题渲染）
@@ -167,6 +190,8 @@ offwork-cat/
 ├── custom/
 │   └── personas/
 │       └── my-cat/             # 自定义人格与台词示例
+├── docs/
+│   └── screenshot.png          # README 桌面运行截图
 └── tools/
     └── process_cat_assets.py   # 可选素材批处理管线（去白边、绿幕抠图、4 帧切分、归一化）
 ```
