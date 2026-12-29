@@ -15,13 +15,13 @@
 
 ### 1. 我该下载哪个文件？
 
-前往 [Release v1.0.0 下载页](https://github.com/hzmhello/offwork-cat/releases/tag/v1.0.0)，按你的电脑选一个即可：
+前往 [Release v1.0.1 下载页](https://github.com/hzmhello/offwork-cat/releases/tag/v1.0.1)，按你的电脑选一个即可：
 
 | 你的电脑 | 下载文件 | 安装方法 |
 | :--- | :--- | :--- |
-| **Windows 10 / 11（64 位）** | [OffWorkCat-v1.0.0-win-x64.exe](https://github.com/hzmhello/offwork-cat/releases/download/v1.0.0/OffWorkCat-v1.0.0-win-x64.exe)（32.8 MB） | 放到**桌面或普通文件夹**（别放 `C:\Program Files\`），直接双击 |
-| **苹果 Mac（Intel / M1–M4）** | [OffWorkCat-v1.0.0-macOS-x86_64.dmg](https://github.com/hzmhello/offwork-cat/releases/download/v1.0.0/OffWorkCat-v1.0.0-macOS-x86_64.dmg)（24.4 MB） | 打开后把图标拖进「应用程序」 |
-| Mac 备用压缩包 | [OffWorkCat-v1.0.0-macOS-x86_64.zip](https://github.com/hzmhello/offwork-cat/releases/download/v1.0.0/OffWorkCat-v1.0.0-macOS-x86_64.zip)（21.6 MB） | 解压得到 `OffWorkCat.app` |
+| **Windows 10 / 11（64 位）** | [OffWorkCat-v1.0.1-win-x64.exe](https://github.com/hzmhello/offwork-cat/releases/download/v1.0.1/OffWorkCat-v1.0.1-win-x64.exe)（32.9 MB） | 放到**桌面或普通文件夹**（别放 `C:\Program Files\`），直接双击 |
+| **苹果 Mac（Intel / M1–M4）** | [OffWorkCat-v1.0.1-macOS-x86_64.dmg](https://github.com/hzmhello/offwork-cat/releases/download/v1.0.1/OffWorkCat-v1.0.1-macOS-x86_64.dmg) | 打开后把图标拖进「应用程序」 |
+| Mac 备用压缩包 | [OffWorkCat-v1.0.1-macOS-x86_64.zip](https://github.com/hzmhello/offwork-cat/releases/download/v1.0.1/OffWorkCat-v1.0.1-macOS-x86_64.zip) | 解压得到 `OffWorkCat.app` |
 
 > **不支持的电脑**：Windows 7、32 位 Windows 无法运行上述 EXE（Windows 8/8.1 与 Windows 11 ARM64 尚未实机测试）。  
 > **Mac 芯片说明**：该 `x86_64` 包在 Intel Mac 原生运行，在 M1–M4 Mac 上会自动通过 Rosetta 2 运行。
@@ -96,7 +96,7 @@
 | 星夜暗黑 | `"dark"` | 适配深色 IDE / 夜间办公 |
 | 青柠抹茶 | `"matcha"` | 清新护眼绿 |
 
-> **如何切换**：**macOS 版**可直接在右键菜单或顶部菜单栏「切换主题 / 卡片样式」一键切换；**Windows 版**需先退出软件，打开同目录 `offwork_cat_config.json` 修改 `"theme"`（`"cream"` / `"dark"` / `"matcha"`）与 `"card_style"`（`"full"` / `"mini"` / `"hidden"`）后重启。
+> **如何切换**：Windows 与 macOS 均已支持直接在**右键菜单 → 「切换主题」/「卡片样式」**一键切换（macOS 顶部菜单栏亦可切换）。
 
 ---
 
@@ -182,7 +182,7 @@
 ## 九、数据保存位置、备份迁移与常见问题
 
 ### 数据文件保存在哪？
-- **Windows（EXE）**：就在 `OffWorkCat-v1.0.0-win-x64.exe` 同目录
+- **Windows（EXE）**：就在 `OffWorkCat-v1.0.1-win-x64.exe` 同目录
 - **macOS（`.app`）**：`~/Library/Application Support/OffWorkCat/`
 
 包含 3 个存档文件与 1 个自定义目录：

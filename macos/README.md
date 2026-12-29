@@ -15,11 +15,11 @@
 
 ### 方式一：直接下载 `.dmg` / `.zip`（推荐）
 
-从 [GitHub Releases v1.0.0](https://github.com/hzmhello/offwork-cat/releases/tag/v1.0.0) 直接下载：
+从 [GitHub Releases v1.0.1](https://github.com/hzmhello/offwork-cat/releases/tag/v1.0.1) 直接下载：
 
-- **DMG 安装包**：[OffWorkCat-v1.0.0-macOS-x86_64.dmg](https://github.com/hzmhello/offwork-cat/releases/download/v1.0.0/OffWorkCat-v1.0.0-macOS-x86_64.dmg)（24.44 MB，拖入 `Applications` 即可）
-- **ZIP 压缩包**：[OffWorkCat-v1.0.0-macOS-x86_64.zip](https://github.com/hzmhello/offwork-cat/releases/download/v1.0.0/OffWorkCat-v1.0.0-macOS-x86_64.zip)（21.56 MB，解压得到 `OffWorkCat.app`）
-- **校验文件**：[SHA256SUMS-macOS.txt](https://github.com/hzmhello/offwork-cat/releases/download/v1.0.0/SHA256SUMS-macOS.txt)
+- **DMG 安装包**：[OffWorkCat-v1.0.1-macOS-x86_64.dmg](https://github.com/hzmhello/offwork-cat/releases/download/v1.0.1/OffWorkCat-v1.0.1-macOS-x86_64.dmg)（拖入 `Applications` 即可）
+- **ZIP 压缩包**：[OffWorkCat-v1.0.1-macOS-x86_64.zip](https://github.com/hzmhello/offwork-cat/releases/download/v1.0.1/OffWorkCat-v1.0.1-macOS-x86_64.zip)（解压得到 `OffWorkCat.app`）
+- **校验文件**：[SHA256SUMS-macOS.txt](https://github.com/hzmhello/offwork-cat/releases/download/v1.0.1/SHA256SUMS-macOS.txt)
 
 > 架构说明：`x86_64` 预编译包可在 **Intel Mac 原生运行**，也可在 **Apple Silicon（M1/M2/M3/M4）Mac 上通过 Rosetta 2 运行**。若希望 Apple Silicon 原生 `arm64` 运行，推荐使用下方「方式二：从源码运行」或在本机执行 `python3 macos/build_mac_app.py`。
 
