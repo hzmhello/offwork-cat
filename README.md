@@ -16,7 +16,7 @@
 
 <br />
 
-[下载 Windows 免安装版 v1.0.0](https://github.com/hzmhello/offwork-cat/releases/tag/v1.0.0) · [功能亮点](#核心功能亮点) · [快速开始](#快速开始)
+[下载 Windows 免安装版](https://github.com/hzmhello/offwork-cat/releases/download/v1.0.0/OffWorkCat-v1.0.0-win-x64.exe) · [下载 macOS 安装包](https://github.com/hzmhello/offwork-cat/releases/download/v1.0.0/OffWorkCat-v1.0.0-macOS-x86_64.dmg) · [小白使用说明书](docs/USER_GUIDE.md) · [功能亮点](#核心功能亮点)
 
 </div>
 
@@ -102,6 +102,21 @@
 | **鼠标悬停猫咪上方** | 淡入悬停快捷图标栏 |
 | **右键点击猫咪** | 打开完整菜单（打卡/记录、换猫猫、换姿态、主题、卡片模式、猫窝商店、玩具/小游戏、番茄钟、健康提醒、免打扰、猫咪与语句、设置、开机自启） |
 | **玩具/小游戏模式中点 `×` 或右键** | 退出激光笔 / 羽毛棒 / 接小鱼干模式 |
+
+---
+
+## 3 步快速下载使用（小白必看）
+
+**不用装 Python，不用敲复杂命令，下载就能养猫：**
+
+| 你的电脑 | 点这里下载 | 怎么打开 |
+| :--- | :--- | :--- |
+| **Windows 10 / 11（64 位）** | [OffWorkCat-v1.0.0-win-x64.exe](https://github.com/hzmhello/offwork-cat/releases/download/v1.0.0/OffWorkCat-v1.0.0-win-x64.exe)（32.8 MB） | 放到桌面或普通文件夹（**别放 `C:\Program Files\`**），直接双击；如弹 SmartScreen 点「更多信息 → 仍要运行」 |
+| **苹果 Mac（Intel / M1–M4）** | [OffWorkCat-v1.0.0-macOS-x86_64.dmg](https://github.com/hzmhello/offwork-cat/releases/download/v1.0.0/OffWorkCat-v1.0.0-macOS-x86_64.dmg)（24.4 MB） | 拖进「应用程序」；首次如提示无法验证，终端执行 `xattr -cr /Applications/OffWorkCat.app` 后打开 |
+| Mac 备用压缩包 | [OffWorkCat-v1.0.0-macOS-x86_64.zip](https://github.com/hzmhello/offwork-cat/releases/download/v1.0.0/OffWorkCat-v1.0.0-macOS-x86_64.zip)（21.6 MB） | 解压得到 `OffWorkCat.app`（[SHA-256 校验](https://github.com/hzmhello/offwork-cat/releases/download/v1.0.0/SHA256SUMS-macOS.txt)） |
+
+> **30 秒上手**：打开软件 → **右键小猫** → 「上下班与设置…」填好时间 → 按**鼠标中键（滚轮）**呼出倒计时卡片 → 点悬停的**小屋图标**领新手礼。  
+> **完整图文说明书**（手势、13 姿态图鉴、小游戏、喵星小屋、进阶配置与排错）：**[docs/USER_GUIDE.md](docs/USER_GUIDE.md)**
 
 ---
 
@@ -216,6 +231,7 @@ offwork-cat/
 │   └── personas/
 │       └── my-cat/             # 自定义人格与台词示例
 ├── docs/
+│   ├── USER_GUIDE.md           # 小白完整使用说明书（Windows + macOS）
 │   └── screenshot.png          # README 桌面运行截图
 ├── macos/
 │   ├── offwork_cat_mac.py      # macOS 原生 AppKit/Quartz 入口（复用核心引擎）
