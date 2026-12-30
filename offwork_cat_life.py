@@ -828,49 +828,130 @@ class CatLifeStore:
 # ---------------------------------------------------------------------------
 
 # Per-pose anchors inside normalized 176x176 canvas:
-#   head_cx, head_top_y, eye_y, neck_y, scale, show_neck
-_POSE_ACC_ANCHORS: 'dict[str, tuple[float, float, float, float, float, bool]]' = {
-    "sit": (87.0, 26.0, 76.0, 104.0, 1.00, True),
-    "loaf": (68.0, 52.0, 86.0, 122.0, 0.94, True),
-    "sleep": (82.0, 82.0, 114.0, 138.0, 0.88, False),
-    "play": (82.0, 64.0, 105.0, 136.0, 0.92, False),
-    "eat": (84.0, 38.0, 74.0, 112.0, 0.96, False),
-    "curious": (80.0, 24.0, 66.0, 114.0, 1.00, True),
-    "groom": (83.0, 28.0, 68.0, 106.0, 0.96, True),
-    "knead": (87.0, 32.0, 72.0, 110.0, 0.96, True),
-    "lie": (64.0, 54.0, 88.0, 122.0, 0.90, True),
-    "stretch": (126.0, 44.0, 78.0, 110.0, 0.84, False),
-    "fishing": (90.0, 24.0, 66.0, 104.0, 0.98, True),
-    "peek": (87.0, 56.0, 92.0, 130.0, 0.94, False),
-    "litter": (82.0, 32.0, 70.0, 108.0, 0.94, True),
+#   eye_cx, crown_y, eye_y, neck_y, scale, show_neck, tilt_deg
+# crown_y is the head fur top between the ears (not the ear tips).
+# tilt_deg uses PIL rotate convention (positive = counter-clockwise, viewer-left lower).
+_POSE_ACC_ANCHORS: 'dict[str, tuple[float, float, float, float, float, bool, float]]' = {
+    "sit": (84.0, 40.0, 77.5, 105.0, 1.00, True, 0.0),
+    "loaf": (56.0, 68.0, 102.0, 127.0, 0.94, True, 0.0),
+    "sleep": (63.0, 92.0, 125.0, 138.0, 0.88, False, 10.0),
+    "play": (107.0, 82.0, 111.0, 136.0, 0.84, False, 4.0),
+    "eat": (86.0, 53.0, 94.0, 118.0, 0.98, False, 0.0),
+    "curious": (80.0, 44.0, 78.0, 109.0, 0.98, True, 11.0),
+    "groom": (80.0, 43.0, 78.0, 105.0, 0.96, True, 0.0),
+    "knead": (87.0, 47.0, 76.0, 106.0, 0.96, True, 0.0),
+    "lie": (64.0, 68.0, 93.0, 114.0, 0.82, True, 24.0),
+    "stretch": (62.0, 94.0, 117.0, 132.0, 0.80, False, 0.0),
+    "fishing": (86.0, 40.0, 77.5, 105.0, 0.98, True, 0.0),
+    "peek": (85.0, 72.0, 117.5, 138.0, 1.04, False, 0.0),
+    "litter": (76.0, 47.0, 80.5, 106.0, 0.90, True, 3.0),
 }
 
-# Minor breed-specific anchor overrides where head silhouette differs noticeably
-_BREED_POSE_OVERRIDES: 'dict[tuple[str, str], tuple[float, float, float, float, float, bool]]' = {
-    ("calico", "loaf"): (83.0, 39.0, 76.0, 116.0, 0.96, True),
-    ("orange", "loaf"): (65.0, 40.0, 76.0, 116.0, 0.96, True),
+# Breed-specific anchor overrides where head silhouette differs noticeably
+_BREED_POSE_OVERRIDES: 'dict[tuple[str, str], tuple[float, float, float, float, float, bool, float]]' = {
+    ("orange", "loaf"): (64.0, 54.0, 85.0, 108.0, 0.92, True, 0.0),
+    ("calico", "loaf"): (83.0, 53.0, 88.0, 116.0, 0.95, True, 0.0),
+    ("tabby", "loaf"): (66.0, 65.0, 102.0, 127.0, 0.94, True, 0.0),
+    ("orange", "sleep"): (61.0, 90.0, 124.0, 136.0, 0.90, False, 7.0),
+    ("calico", "sleep"): (63.0, 91.0, 125.0, 138.0, 0.88, False, 8.0),
+    ("tabby", "sleep"): (63.0, 92.0, 125.0, 138.0, 0.88, False, 5.0),
+    ("orange", "eat"): (86.0, 53.0, 96.0, 118.0, 0.98, False, 0.0),
+    ("calico", "peek"): (86.0, 72.0, 120.0, 138.0, 1.06, False, 0.0),
+    ("calico", "lie"): (64.0, 68.0, 94.5, 114.0, 0.82, True, 24.0),
+}
+
+# Per-frame anchor overrides for multi-frame poses whose head moves between frames.
+# Keyed by (breed, pose, frame_idx) with 0-based frame_idx matching PetActor._last_frame_idx.
+_FRAME_ACC_OVERRIDES: 'dict[tuple[str, str, int], tuple[float, float, float, float, float, bool, float]]' = {
+    # cow play_f1..f4
+    ("cow", "play", 0): (107.0, 82.0, 111.0, 136.0, 0.84, False, 4.0),
+    ("cow", "play", 1): (69.0, 52.0, 81.0, 108.0, 0.88, False, 6.0),
+    ("cow", "play", 2): (74.0, 36.0, 69.5, 94.0, 0.92, False, 2.0),
+    ("cow", "play", 3): (67.0, 72.0, 103.0, 130.0, 0.88, False, 0.0),
+    # orange play_f1..f4
+    ("orange", "play", 0): (103.0, 68.0, 98.0, 124.0, 0.90, False, 0.0),
+    ("orange", "play", 1): (104.0, 60.0, 89.0, 116.0, 0.90, False, 0.0),
+    ("orange", "play", 2): (105.0, 42.0, 72.0, 100.0, 0.92, False, 0.0),
+    ("orange", "play", 3): (104.0, 58.0, 89.0, 115.0, 0.90, False, 0.0),
+    # calico play_f1..f4
+    ("calico", "play", 0): (107.0, 69.0, 104.0, 124.0, 0.96, False, 0.0),
+    ("calico", "play", 1): (107.0, 54.0, 86.0, 114.0, 0.98, False, 0.0),
+    ("calico", "play", 2): (111.0, 46.0, 79.0, 106.0, 0.96, False, -2.0),
+    ("calico", "play", 3): (115.0, 60.0, 95.0, 122.0, 0.96, False, -2.0),
+    # tabby play_f1..f4
+    ("tabby", "play", 0): (74.0, 72.0, 106.5, 130.0, 0.86, False, 0.0),
+    ("tabby", "play", 1): (66.0, 56.0, 90.5, 114.0, 0.88, False, 0.0),
+    ("tabby", "play", 2): (72.0, 42.0, 72.5, 98.0, 0.90, False, 0.0),
+    ("tabby", "play", 3): (78.0, 54.0, 87.0, 112.0, 0.88, False, 0.0),
+    # calico eat_f1..f4
+    ("calico", "eat", 0): (86.0, 58.0, 102.0, 118.0, 0.96, False, 0.0),
+    ("calico", "eat", 1): (86.0, 74.0, 114.0, 128.0, 0.96, False, 0.0),
+    ("calico", "eat", 2): (86.0, 54.0, 92.0, 112.0, 0.96, False, 0.0),
+    ("calico", "eat", 3): (86.0, 52.0, 90.5, 108.0, 0.96, False, 0.0),
+    # tabby eat_f1..f4
+    ("tabby", "eat", 0): (84.0, 60.0, 101.5, 118.0, 0.96, False, 0.0),
+    ("tabby", "eat", 1): (84.0, 76.0, 114.0, 130.0, 0.96, False, 0.0),
+    ("tabby", "eat", 2): (84.0, 58.0, 96.0, 115.0, 0.96, False, 0.0),
+    ("tabby", "eat", 3): (84.0, 52.0, 90.0, 109.0, 0.96, False, 0.0),
+    # litter1 / litter2 across all breeds
+    ("*", "litter", 0): (74.0, 47.0, 81.5, 106.0, 0.90, True, 5.0),
+    ("*", "litter", 1): (78.0, 47.0, 79.5, 105.0, 0.90, True, 0.0),
+}
+
+# Neck center offset (dx from eye_cx) and collar rotation (PIL CCW deg) for tilted poses
+_POSE_NECK_ADJUST: 'dict[str, tuple[float, float]]' = {
+    "curious": (3.0, 4.0),
+    "lie": (11.0, 22.0),
+    "litter": (2.0, 0.0),
 }
 
 # Measured per-pose cheek centers inside normalized 176x176 canvas: (cx, cheek_y, half_dx)
 _POSE_CHEEK_ANCHORS: 'dict[str, tuple[float, float, float]]' = {
-    "sit": (85.0, 90.0, 21.0),
-    "loaf": (64.0, 114.0, 21.0),
-    "curious": (80.0, 92.0, 21.0),
-    "play": (92.0, 122.0, 20.0),
-    "knead": (86.0, 84.0, 20.0),
-    "eat": (88.0, 110.0, 23.0),
-    "groom": (83.0, 88.0, 20.0),
-    "lie": (64.0, 108.0, 20.0),
-    "stretch": (126.0, 94.0, 18.0),
-    "fishing": (90.0, 86.0, 20.0),
-    "litter": (82.0, 90.0, 20.0),
+    "sit": (84.0, 87.0, 21.5),
+    "loaf": (56.0, 114.0, 20.0),
+    "curious": (80.0, 90.0, 20.5),
+    "play": (107.0, 120.0, 18.0),
+    "knead": (87.0, 85.0, 20.5),
+    "eat": (86.0, 107.0, 22.5),
+    "groom": (80.0, 90.0, 20.0),
+    "lie": (63.0, 103.0, 17.0),
+    "stretch": (62.0, 127.0, 16.0),
+    "fishing": (86.0, 87.0, 20.5),
+    "litter": (76.0, 90.0, 19.0),
 }
 
 _BREED_CHEEK_OVERRIDES: 'dict[tuple[str, str], tuple[float, float, float]]' = {
-    ("orange", "loaf"): (64.0, 94.0, 21.0),
-    ("calico", "loaf"): (82.0, 98.0, 21.0),
-    ("tabby", "loaf"): (64.0, 110.0, 21.0),
+    ("orange", "loaf"): (64.0, 97.0, 20.0),
+    ("calico", "loaf"): (83.0, 100.0, 20.5),
+    ("tabby", "loaf"): (66.0, 114.0, 20.0),
 }
+
+
+def _resolve_acc_anchor(breed: 'str', pose: 'str', frame_idx: 'int' = 0, frame_name: 'str' = "") -> 'tuple[float, float, float, float, float, bool, float]':
+    """Resolve (eye_cx, crown_y, eye_y, neck_y, scale, show_neck, tilt_deg) for breed/pose/frame."""
+    if frame_name:
+        if pose == "litter" and frame_name.startswith("litter") and frame_name[6:].isdigit():
+            frame_idx = int(frame_name[6:]) - 1
+        else:
+            pos = frame_name.rfind("_f")
+            if pos >= 0 and frame_name[pos + 2:].isdigit():
+                frame_idx = int(frame_name[pos + 2:]) - 1
+    anc = _FRAME_ACC_OVERRIDES.get((breed, pose, frame_idx))
+    if anc is not None:
+        return anc
+    anc = _FRAME_ACC_OVERRIDES.get(("*", pose, frame_idx))
+    if anc is not None:
+        return anc
+    return _BREED_POSE_OVERRIDES.get((breed, pose)) or _POSE_ACC_ANCHORS.get(pose) or _POSE_ACC_ANCHORS["sit"]
+
+
+def _rotate_offset(lx: 'float', ly: 'float', ccw_deg: 'float') -> 'tuple[float, float]':
+    """Rotate local (x right, y down) offset by ccw_deg matching PIL.Image.rotate."""
+    if abs(ccw_deg) < 0.05:
+        return (lx, ly)
+    rad = math.radians(ccw_deg)
+    ca, sa = math.cos(rad), math.sin(rad)
+    return (lx * ca + ly * sa, -lx * sa + ly * ca)
 
 
 class AccessoryRenderer:
@@ -918,22 +999,25 @@ class AccessoryRenderer:
             d.polygon([(cx - 48, cy + 18), (cx - 60, cy - 28), (cx - 24, cy + 8)], fill=col, outline=ol)
             d.polygon([(cx + 48, cy + 18), (cx + 60, cy - 28), (cx + 24, cy + 8)], fill=col, outline=ol)
         elif acc_id == "sunglasses":
+            # Center taller lenses (~21px at 1x) symmetrically on (cx, cy) to cover big chibi eyes.
             frame = (28, 30, 38, 255)
             lens = (42, 46, 58, 238)
-            d.line([(cx - 60, cy - 4), (cx + 60, cy - 4)], fill=frame, width=6)
-            d.rounded_rectangle((cx - 56, cy - 12, cx - 6, cy + 24), radius=12, fill=lens, outline=frame, width=5)
-            d.rounded_rectangle((cx + 6, cy - 12, cx + 56, cy + 24), radius=12, fill=lens, outline=frame, width=5)
-            d.line([(cx - 44, cy - 2), (cx - 32, cy + 12)], fill=(255, 255, 255, 160), width=4)
-            d.line([(cx + 18, cy - 2), (cx + 30, cy + 12)], fill=(255, 255, 255, 160), width=4)
+            d.line([(cx - 62, cy - 13), (cx + 62, cy - 13)], fill=frame, width=6)
+            d.rounded_rectangle((cx - 60, cy - 21, cx - 6, cy + 21), radius=13, fill=lens, outline=frame, width=5)
+            d.rounded_rectangle((cx + 6, cy - 21, cx + 60, cy + 21), radius=13, fill=lens, outline=frame, width=5)
+            d.line([(cx - 8, cy - 7), (cx + 8, cy - 7)], fill=frame, width=6)
+            d.line([(cx - 47, cy - 10), (cx - 34, cy + 7)], fill=(255, 255, 255, 160), width=4)
+            d.line([(cx + 19, cy - 10), (cx + 32, cy + 7)], fill=(255, 255, 255, 160), width=4)
         elif acc_id == "goggles":
+            # Center goggles lenses symmetrically on (cx, cy).
             strap = (118, 76, 48, 255)
             rim = (198, 146, 78, 255)
             glass = (164, 224, 250, 230)
-            d.rounded_rectangle((cx - 62, cy - 10, cx + 62, cy + 10), radius=6, fill=strap)
-            d.ellipse((cx - 48, cy - 24, cx - 4, cy + 20), fill=glass, outline=rim, width=8)
-            d.ellipse((cx + 4, cy - 24, cx + 48, cy + 20), fill=glass, outline=rim, width=8)
-            d.ellipse((cx - 36, cy - 14, cx - 22, cy - 2), fill=(255, 255, 255, 200))
-            d.ellipse((cx + 16, cy - 14, cx + 30, cy - 2), fill=(255, 255, 255, 200))
+            d.rounded_rectangle((cx - 62, cy - 9, cx + 62, cy + 9), radius=6, fill=strap)
+            d.ellipse((cx - 48, cy - 22, cx - 4, cy + 22), fill=glass, outline=rim, width=8)
+            d.ellipse((cx + 4, cy - 22, cx + 48, cy + 22), fill=glass, outline=rim, width=8)
+            d.ellipse((cx - 36, cy - 12, cx - 22, cy), fill=(255, 255, 255, 200))
+            d.ellipse((cx + 16, cy - 12, cx + 30, cy), fill=(255, 255, 255, 200))
         elif acc_id == "bell_collar":
             d.arc((cx - 52, cy - 24, cx + 52, cy + 14), start=10, end=170, fill=(224, 68, 72, 255), width=12)
             d.ellipse((cx - 16, cy + 2, cx + 16, cy + 34), fill=(255, 212, 74, 255), outline=(176, 122, 24, 255), width=4)
@@ -966,34 +1050,45 @@ class AccessoryRenderer:
         if not equipped:
             return
         pose = actor.pose
-        base_anchor = _BREED_POSE_OVERRIDES.get((breed, pose)) or _POSE_ACC_ANCHORS.get(pose) or _POSE_ACC_ANCHORS["sit"]
-        hcx, htop, eye_y, neck_y, sc, show_neck = base_anchor
+        frame_idx = int(getattr(actor, "_last_frame_idx", 0) or 0)
+        frame_name = str(getattr(actor, "_last_frame_name", "") or "")
+        base_anchor = _resolve_acc_anchor(breed, pose, frame_idx=frame_idx, frame_name=frame_name)
+        eye_cx, crown_y, eye_y, neck_y, sc, show_neck, head_tilt = base_anchor
+        neck_dx, neck_rot = _POSE_NECK_ADJUST.get(pose, (0.0, 0.0))
         prev_pose = getattr(actor, "_prev_pose", None)
         blend = float(getattr(actor, "_pose_blend", 1.0))
         if prev_pose and blend < 0.995:
-            p_anc = _BREED_POSE_OVERRIDES.get((breed, prev_pose)) or _POSE_ACC_ANCHORS.get(prev_pose) or _POSE_ACC_ANCHORS["sit"]
-            hcx = p_anc[0] + (hcx - p_anc[0]) * blend
-            htop = p_anc[1] + (htop - p_anc[1]) * blend
+            p_anc = _resolve_acc_anchor(breed, prev_pose, frame_idx=0, frame_name="")
+            p_ndx, p_nrot = _POSE_NECK_ADJUST.get(prev_pose, (0.0, 0.0))
+            eye_cx = p_anc[0] + (eye_cx - p_anc[0]) * blend
+            crown_y = p_anc[1] + (crown_y - p_anc[1]) * blend
             eye_y = p_anc[2] + (eye_y - p_anc[2]) * blend
             neck_y = p_anc[3] + (neck_y - p_anc[3]) * blend
             sc = p_anc[4] + (sc - p_anc[4]) * blend
             show_neck = show_neck if blend >= 0.5 else p_anc[5]
+            head_tilt = p_anc[6] + (head_tilt - p_anc[6]) * blend
+            neck_dx = p_ndx + (neck_dx - p_ndx) * blend
+            neck_rot = p_nrot + (neck_rot - p_nrot) * blend
 
         # Match normalized 176x176 sprite coordinate origin anchored at (actor.x, actor.y)
         pose_flip = bool(actor.poses.pose(pose).get("flip_x")) if hasattr(actor, "poses") else False
         flip = pose_flip ^ bool(actor.facing_flip and pose == "play")
         if flip:
-            hcx = 176.0 - hcx
-        rel_x = (hcx - 88.0) * actor.base_scale
-        top_rel_y = (htop - 170.0) * actor.base_scale
-        eye_rel_y = (eye_y - 170.0) * actor.base_scale
-        neck_rel_y = (neck_y - 170.0) * actor.base_scale
+            eye_cx = 176.0 - eye_cx
+            head_tilt = -head_tilt
+            neck_dx = -neck_dx
+            neck_rot = -neck_rot
 
-        # Subtle follow of actor hop/tilt/stretch
-        dx = actor.x + rel_x + actor.look_dx * 0.8
-        dy_base = actor.y + actor.hop_y + actor.look_dy * 0.4
-        rot = actor.tilt_deg
-        sq = 1.0 + actor.squish * 0.06
+        bs = actor.base_scale
+        eye_wx = actor.x + (eye_cx - 88.0) * bs + actor.look_dx * 0.8
+        eye_wy = actor.y + actor.hop_y + (eye_y - 170.0) * bs + actor.look_dy * 0.4
+        neck_wx = actor.x + (eye_cx + neck_dx - 88.0) * bs + actor.look_dx * 0.8
+        neck_wy = actor.y + actor.hop_y + (neck_y - 170.0) * bs + actor.look_dy * 0.4
+
+        # Match PetActor.render_to vertical squish sign (-0.08 on sprite sy)
+        sq = max(0.92, 1.0 - actor.squish * 0.04)
+        crown_dy = crown_y - eye_y  # negative (up from eyes along head axis)
+        actor_rot = float(actor.tilt_deg)
 
         # Draw neck first so head accessories layer cleanly
         for slot in ("neck", "head"):
@@ -1003,37 +1098,61 @@ class AccessoryRenderer:
             if slot == "neck" and not show_neck:
                 continue
             spr = self._build_sprite(acc_id)
-            item_scale = sc * actor.base_scale * sq
-            if acc_id == "sunglasses":
-                item_scale *= 0.94
-                oy = eye_rel_y
-            elif acc_id == "goggles":
-                item_scale *= 0.82
-                oy = top_rel_y + 15.0 * actor.base_scale
-            elif acc_id == "bow_red":
-                item_scale *= 0.56
-                oy = top_rel_y + 10.0 * actor.base_scale
-            elif acc_id == "clover":
-                item_scale *= 0.58
-                oy = top_rel_y + 6.0 * actor.base_scale
-            elif acc_id == "crown_gold":
-                item_scale *= 0.68
-                oy = top_rel_y + 4.0 * actor.base_scale
-            elif acc_id == "devil_horns":
-                item_scale *= 0.88
-                oy = top_rel_y + 11.0 * actor.base_scale
-            elif acc_id in ("bell_collar", "scarf_plaid"):
-                item_scale *= 0.74
-                oy = neck_rel_y + (2.0 if acc_id == "scarf_plaid" else 0.0) * actor.base_scale
-            elif acc_id == "lucky_coin":
-                item_scale *= 0.72
-                oy = neck_rel_y
-            elif slot == "neck":
-                item_scale *= 0.66
-                oy = neck_rel_y
+            item_mul = 1.0
+            local_x = 0.0
+            local_y = 0.0
+            if slot == "neck":
+                if acc_id == "bell_collar":
+                    item_mul = 0.72
+                    local_y = -0.5 * sc
+                elif acc_id == "scarf_plaid":
+                    item_mul = 0.72
+                    local_y = 2.0 * sc
+                elif acc_id == "lucky_coin":
+                    item_mul = 0.70
+                    local_y = -0.5 * sc
+                else:
+                    item_mul = 0.66
+                    local_y = 1.5 * sc
+                rot = neck_rot + actor_rot
+                rx, ry = _rotate_offset(local_x, local_y, rot)
+                ox = neck_wx + rx * bs
+                oy = neck_wy + ry * bs
             else:
-                oy = top_rel_y
+                if acc_id == "sunglasses":
+                    item_mul = 1.00
+                    local_y = 0.0
+                elif acc_id == "goggles":
+                    item_mul = 0.80
+                    # Rest goggles on forehead between crown_y and eye_y
+                    local_y = crown_dy * 0.60
+                elif acc_id == "bow_red":
+                    item_mul = 0.56
+                    local_x = 19.0 * sc
+                    local_y = crown_dy + 1.0 * sc
+                elif acc_id == "clover":
+                    item_mul = 0.58
+                    local_x = -16.0 * sc
+                    local_y = crown_dy - 1.5 * sc
+                elif acc_id == "crown_gold":
+                    item_mul = 0.68
+                    # Bottom band of crown sits at +13px in 1x sprite space
+                    local_y = crown_dy + 2.0 * sc - 13.0 * sc * item_mul
+                elif acc_id == "devil_horns":
+                    item_mul = 0.84
+                    # Horn bases sit at +8.5px in 1x sprite space
+                    local_y = crown_dy + 4.5 * sc - 8.5 * sc * item_mul
+                else:
+                    local_y = crown_dy
 
+                if flip:
+                    local_x = -local_x
+                rot = head_tilt + actor_rot
+                rx, ry = _rotate_offset(local_x, local_y, rot)
+                ox = eye_wx + rx * bs
+                oy = eye_wy + ry * bs
+
+            item_scale = sc * bs * item_mul * sq
             nw = max(12, int(spr.width * item_scale))
             nh = max(10, int(spr.height * item_scale))
             frame = spr.resize((nw, nh), _RES.BILINEAR)
@@ -1042,14 +1161,8 @@ class AccessoryRenderer:
             if abs(rot) >= 0.4:
                 frame = frame.rotate(rot, resample=_RES.BICUBIC, expand=True)
 
-            ox = dx
-            if acc_id == "bow_red":
-                ox += (18.0 if not flip else -18.0) * actor.base_scale
-            elif acc_id == "clover":
-                ox += (-16.0 if not flip else 16.0) * actor.base_scale
-
             px = int(ox - frame.width * 0.5)
-            py = int(dy_base + oy - frame.height * 0.5)
+            py = int(oy - frame.height * 0.5)
             x0, y0 = max(0, px), max(0, py)
             x1, y1 = min(canvas.width, px + frame.width), min(canvas.height, py + frame.height)
             if x1 > x0 and y1 > y0:
@@ -1140,30 +1253,36 @@ class AccessoryRenderer:
         return (x0, y0, x1, y1)
 
     def render_blush_on_actor(self, canvas: 'Image.Image', actor: 'Any', blush_alpha: 'float', breed: 'str') -> 'tuple[int, int]':
-        """Render soft animated rosy cheeks aligned to measured cheek anchors below eyes."""
+        """Render soft animated rosy cheeks aligned to eye anchors and head tilt."""
         if blush_alpha <= 0.03 or actor.pose in ("sleep", "peek"):
             return (0, 0)
-        chk = _BREED_CHEEK_OVERRIDES.get((breed, actor.pose)) or _POSE_CHEEK_ANCHORS.get(actor.pose) or _POSE_CHEEK_ANCHORS["sit"]
-        hcx, cheek_y, half_dx = chk
+        pose = actor.pose
+        frame_idx = int(getattr(actor, "_last_frame_idx", 0) or 0)
+        frame_name = str(getattr(actor, "_last_frame_name", "") or "")
+        anc = _resolve_acc_anchor(breed, pose, frame_idx=frame_idx, frame_name=frame_name)
+        eye_cx, _crown_y, eye_y, _neck_y, sc, _show_neck, head_tilt = anc
         prev_pose = getattr(actor, "_prev_pose", None)
         blend = float(getattr(actor, "_pose_blend", 1.0))
         if prev_pose and blend < 0.995:
-            p_chk = _BREED_CHEEK_OVERRIDES.get((breed, prev_pose)) or _POSE_CHEEK_ANCHORS.get(prev_pose) or _POSE_CHEEK_ANCHORS["sit"]
-            hcx = p_chk[0] + (hcx - p_chk[0]) * blend
-            cheek_y = p_chk[1] + (cheek_y - p_chk[1]) * blend
-            half_dx = p_chk[2] + (half_dx - p_chk[2]) * blend
-        pose_flip = bool(actor.poses.pose(actor.pose).get("flip_x")) if hasattr(actor, "poses") else False
-        flip = pose_flip ^ bool(actor.facing_flip and actor.pose == "play")
+            p_anc = _resolve_acc_anchor(breed, prev_pose, frame_idx=0, frame_name="")
+            eye_cx = p_anc[0] + (eye_cx - p_anc[0]) * blend
+            eye_y = p_anc[2] + (eye_y - p_anc[2]) * blend
+            sc = p_anc[4] + (sc - p_anc[4]) * blend
+            head_tilt = p_anc[6] + (head_tilt - p_anc[6]) * blend
+        pose_flip = bool(actor.poses.pose(pose).get("flip_x")) if hasattr(actor, "poses") else False
+        flip = pose_flip ^ bool(actor.facing_flip and pose == "play")
         if flip:
-            hcx = 176.0 - hcx
-        rel_x = (hcx - 88.0) * actor.base_scale
-        cheek_rel_y = (cheek_y - 170.0) * actor.base_scale
-        cx = actor.x + rel_x + actor.look_dx * 0.8
-        cy = actor.y + actor.hop_y + cheek_rel_y + actor.look_dy * 0.4
-        dx = half_dx * actor.base_scale
+            eye_cx = 176.0 - eye_cx
+            head_tilt = -head_tilt
+        bs = actor.base_scale
+        rot = head_tilt + float(actor.tilt_deg)
+        eye_wx = actor.x + (eye_cx - 88.0) * bs + actor.look_dx * 0.8
+        eye_wy = actor.y + actor.hop_y + (eye_y - 170.0) * bs + actor.look_dy * 0.4
+        cheek_dy = 10.5 * sc
+        half_dx = 21.0 * sc
         spr = self._build_blush_sprite()
-        nw = max(14, int(spr.width * actor.base_scale * 0.85))
-        nh = max(8, int(spr.height * actor.base_scale * 0.85))
+        nw = max(14, int(spr.width * bs * sc * 0.85))
+        nh = max(8, int(spr.height * bs * sc * 0.85))
         bspr = spr.resize((nw, nh), _RES.BILINEAR)
         a_scale = max(0.0, min(1.0, float(blush_alpha)))
         if a_scale < 0.98:
@@ -1171,13 +1290,15 @@ class AccessoryRenderer:
             a = a.point(lambda v: int(v * a_scale))
             bspr = Image.merge("RGBA", (r, g, b, a))
         for sgn in (-1.0, 1.0):
-            px = int(cx + sgn * dx - nw * 0.5)
-            py = int(cy - nh * 0.5)
+            rx, ry = _rotate_offset(sgn * half_dx, cheek_dy, rot)
+            px = int(eye_wx + rx * bs - nw * 0.5)
+            py = int(eye_wy + ry * bs - nh * 0.5)
             x0, y0 = max(0, px), max(0, py)
             x1, y1 = min(canvas.width, px + nw), min(canvas.height, py + nh)
             if x1 > x0 and y1 > y0:
                 canvas.alpha_composite(bspr.crop((x0 - px, y0 - py, x1 - px, y1 - py)), (x0, y0))
-        return (int(cx), int(cy))
+        crx, cry = _rotate_offset(0.0, cheek_dy, rot)
+        return (int(eye_wx + crx * bs), int(eye_wy + cry * bs))
 
 
 # ---------------------------------------------------------------------------

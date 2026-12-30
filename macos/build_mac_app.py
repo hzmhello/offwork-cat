@@ -18,7 +18,7 @@ import subprocess
 import sys
 import traceback
 
-VERSION = "1.0.2"
+VERSION = "1.0.3"
 APP_NAME = "OffWorkCat"
 DISPLAY_NAME = "灵魂喵伴"
 BUNDLE_ID = "com.hzmhello.offworkcat"

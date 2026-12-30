@@ -1982,10 +1982,13 @@ class PetActor:
         self._plan_elapsed = 0.0
         self._pool_sig: 'tuple[str, ...]' = ()
         self._img_cache: 'dict[str, Image.Image]' = {}
+        self._img_name_cache: 'dict[str, str]' = {}
         self._seq_cache: 'dict[str, list[Path]]' = {}
         self.last_box = (0, 0, 0, 0)
         self.active_emote: 'EmoteOverlay | None' = None
         self.multi_frame_active = False
+        self._last_frame_idx = 0
+        self._last_frame_name = ""
 
         # Spring physics & organic motion state
         self.squish_vel = 0.0
@@ -2013,6 +2016,7 @@ class PetActor:
 
     def clear_cache(self) -> 'None':
         self._img_cache.clear()
+        self._img_name_cache.clear()
         self._seq_cache.clear()
 
     def trigger_emote(self, kind: 'str', duration: 'float' = 2.1, offset_x: 'float' = 56.0, offset_y: 'float' = -126.0) -> 'None':
@@ -2298,8 +2302,10 @@ class PetActor:
         seq_paths = [] if (has_custom_sprite or has_custom_frames) else self._discover_seq_frames(pose_key)
         path: 'Path | None' = None
         cache_key = ""
+        frame_idx = 0
         if len(seq_paths) >= 2 and pose_key not in ("sleep", "loaf"):
             idx = self._pick_frame_index(len(seq_paths), pose)
+            frame_idx = idx
             path = seq_paths[idx]
             cache_key = f"{pose_key}:seq:{idx}:{path.name}"
             if pose_key == self.pose:
@@ -2316,6 +2322,7 @@ class PetActor:
             frames = pose.get("frames") or []
             if frames:
                 idx = self._pick_frame_index(len(frames), pose)
+                frame_idx = idx
                 ref = frames[idx]
                 cache_key = f"{pose_key}:frame:{idx}"
                 if pose_key == self.pose:
@@ -2325,15 +2332,23 @@ class PetActor:
                 ref = pose.get("sprite") or "builtin:sit"
             cached = self._img_cache.get(cache_key)
             if cached is not None:
+                if pose_key == self.pose:
+                    self._last_frame_idx = frame_idx
+                    self._last_frame_name = self._img_name_cache.get(cache_key, "")
                 return cached
             path = self._resolve_ref(str(ref)) if ref else None
         cached = self._img_cache.get(cache_key)
         if cached is not None:
+            if pose_key == self.pose:
+                self._last_frame_idx = frame_idx
+                self._last_frame_name = self._img_name_cache.get(cache_key, path.stem if path is not None else "")
             return cached
         img = None
+        frame_name = ""
         if path is not None:
             try:
                 img = Image.open(path).convert("RGBA")
+                frame_name = path.stem
             except OSError:
                 img = None
         if img is None:
@@ -2345,12 +2360,17 @@ class PetActor:
                 if fp.exists():
                     try:
                         img = Image.open(fp).convert("RGBA")
+                        frame_name = fp.stem
                         break
                     except OSError:
                         pass
         if img is None:
             img = Image.new("RGBA", (100, 120), (0, 0, 0, 0))
         self._img_cache[cache_key] = img
+        self._img_name_cache[cache_key] = frame_name
+        if pose_key == self.pose:
+            self._last_frame_idx = frame_idx
+            self._last_frame_name = frame_name
         return img
 
     def _pose_procedural_offsets(self, pose_key: 'str') -> 'tuple[float, float, float, float, float]':
@@ -6192,6 +6212,8 @@ class OffWorkCatLayeredApp:
                 p_breed = str(self.cfg.data.get("cat_breed", "cow")) if who == "cat1" else self._partner_breed_key()
                 p_actor = PetActor("pv", 90.0, 162.0, self.poses, None, 0.92, sprite_dir=ASSETS_DIR / "breeds" / p_breed)
                 p_actor.pose = "sit"
+                # Zero breath phase so wardrobe preview aligns deterministically with accessories
+                p_actor.phase = 0.0
                 has_pv_bed = bool(who == "cat1" and eq.get("bed"))
                 if has_pv_bed:
                     self.acc_renderer.render_bed_on_actor(pv_img, p_actor, str(eq.get("bed")))
